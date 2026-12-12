@@ -1,0 +1,14 @@
+build/
+.libdex/
+.appdex/
+test/out*/
+tools/android33.jar
+tools/r8.jar
+tools/debug.keystore
+*.keystore
+*.jks
+*.pem
+*.apk
+local.env
+libs/*
+!libs/nanojson.jar

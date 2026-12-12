@@ -1,0 +1,412 @@
+package com.mancat.ui;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.mancat.R;
+import com.mancat.app.App;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class SettingsActivity extends Activity {
+
+    interface Getter {
+        boolean get();
+    }
+
+    interface Setter {
+        void set(boolean on);
+    }
+
+    private static boolean refilter;
+    private LinearLayout list;
+
+    static void open(Context c) {
+        c.startActivity(new Intent(c, SettingsActivity.class));
+    }
+
+    static boolean takeRefilter() {
+        boolean v = refilter;
+        refilter = false;
+        return v;
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (!Ui.isTv(this)) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 16), statusBar() + Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 48));
+        scroll.addView(col);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView back = Ui.icon(this, R.drawable.ic_arrow_left, 24, Ui.WHITE);
+        back.setScaleType(ImageView.ScaleType.CENTER);
+        back.setFocusable(true);
+        back.setOnClickListener(v -> finish());
+        head.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+        TextView h = Ui.text(this, 24, 700, Ui.WHITE);
+        h.setText(com.mancat.app.L.t("Settings"));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, -2, 1);
+        hl.setMarginStart(Ui.dp(this, 6));
+        head.addView(h, hl);
+        col.addView(head);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, -2);
+        ll.topMargin = Ui.dp(this, 12);
+        col.addView(list, ll);
+        setContentView(scroll);
+        fill();
+    }
+
+    private void fill() {
+        list.removeAllViews();
+        list.addView(language());
+        list.addView(repoRow());
+        list.addView(row(com.mancat.app.L.t("History"),
+                () -> App.prefs().history(), on -> {
+                    App.prefs().setHistory(on);
+                    refilter = true;
+                }));
+        list.addView(row(com.mancat.app.L.t("18+ content"),
+                () -> App.prefs().mature(), on -> {
+                    App.prefs().setMature(on);
+                    refilter = true;
+                }));
+        list.addView(row(com.mancat.app.L.t("Save data on mobile"),
+                () -> App.prefs().saver(), on -> App.prefs().setSaver(on)));
+        View dev = row(com.mancat.app.L.t("Developer mode"),
+                () -> App.prefs().dev(), on -> {
+                    App.prefs().setDev(on);
+                    com.mancat.app.AppLog.printer(on);
+                    if (logRow != null) list.removeView(logRow);
+                    logRow = null;
+                    if (on) {
+                        logRow = saveLogRow();
+                        list.addView(logRow, list.indexOfChild(devRow) + 1);
+                    }
+                });
+        devRow = dev;
+        list.addView(dev);
+        logRow = App.prefs().dev() ? saveLogRow() : null;
+        if (logRow != null) list.addView(logRow);
+        list.addView(cacheRow());
+    }
+
+    private View devRow;
+    private View logRow;
+
+    private View saveLogRow() {
+        TextView t = Ui.text(this, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Save log"));
+        t.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 16));
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setOnClickListener(v -> {
+            String name = "mancat-log-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()) + ".txt";
+            try {
+                App.get().save(name, "text/plain", com.mancat.app.AppLog.text().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                android.widget.Toast.makeText(this, com.mancat.app.L.f("Saved to Downloads: %s", name), android.widget.Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                android.widget.Toast.makeText(this, com.mancat.app.L.t("Couldn't save the log"), android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        return t;
+    }
+
+    private static long size(java.io.File f) {
+        if (f == null || !f.exists()) return 0;
+        if (f.isFile()) return f.length();
+        long n = 0;
+        java.io.File[] kids = f.listFiles();
+        if (kids != null) for (java.io.File k : kids) n += size(k);
+        return n;
+    }
+
+    private static void wipe(java.io.File f) {
+        java.io.File[] kids = f.listFiles();
+        if (kids != null) for (java.io.File k : kids) {
+            if (k.isDirectory()) wipe(k);
+            k.delete();
+        }
+    }
+
+    private View cacheRow() {
+        Activity a = this;
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        TextView t = Ui.text(a, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Clear cache"));
+        row.addView(t);
+        TextView sub = Ui.text(a, 13, 400, Ui.DIM);
+        row.addView(sub);
+        Runnable measure = () -> SeriesActivity.FRONT.execute(() -> {
+            long n = size(getCacheDir());
+            runOnUiThread(() -> sub.setText(com.mancat.app.L.f("%s MB, history and saved items are kept", String.format(java.util.Locale.ROOT, "%.1f", n / 1048576f))));
+        });
+        measure.run();
+        row.setOnClickListener(v -> {
+            row.setEnabled(false);
+            SeriesActivity.FRONT.execute(() -> {
+                long before = size(getCacheDir());
+                try {
+                    App.api().clearCache();
+                } catch (Exception ignored) {
+                }
+                java.io.File[] kids = getCacheDir().listFiles();
+                if (kids != null) for (java.io.File k : kids) {
+                    if (k.getName().startsWith("catalog.db")) continue;
+                    if (k.isDirectory()) wipe(k);
+                    else k.delete();
+                }
+                long freed = Math.max(0, before - size(getCacheDir()));
+                runOnUiThread(() -> {
+                    com.mancat.image.Images.clearMemory();
+                    com.mancat.source.Finder.clearCache();
+                    Gallery.clearCache();
+                    refilter = true;
+                    row.setEnabled(true);
+                    measure.run();
+                    android.widget.Toast.makeText(a, com.mancat.app.L.f("Cache cleared (%s MB)", String.format(java.util.Locale.ROOT, "%.1f", freed / 1048576f)), android.widget.Toast.LENGTH_SHORT).show();
+                });
+            });
+        });
+        return row;
+    }
+
+    private View repoRow() {
+        Activity a = this;
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        TextView t = Ui.text(a, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Source repository"));
+        box.addView(t);
+        TextView state = Ui.text(a, 13, 400, 0x99FFFFFF);
+        String saved = App.prefs().sourceRepo();
+        state.setText(saved.isEmpty() ? com.mancat.app.L.t("Add a repository link to find chapters")
+                : com.mancat.app.L.f("%d sources", com.mancat.app.Sources.count()));
+        android.widget.EditText field = new android.widget.EditText(a);
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        field.setTextColor(Ui.WHITE);
+        field.setHintTextColor(0x66FFFFFF);
+        field.setTextSize(14);
+        field.setHint(com.mancat.app.L.t("Paste the repository link"));
+        field.setText(saved);
+        field.setBackground(Ui.round(a, 0x1AFFFFFF, 8));
+        field.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        Runnable apply = () -> {
+            String v = field.getText().toString().trim();
+            if (v.equals(App.prefs().sourceRepo()) && !v.isEmpty() && com.mancat.app.Sources.count() > 0) return;
+            state.setText(v.isEmpty() ? com.mancat.app.L.t("Add a repository link to find chapters") : com.mancat.app.L.t("Loading"));
+            com.mancat.app.Sources.setRepo(v, n -> {
+                if (v.isEmpty()) return;
+                state.setText(n > 0 ? com.mancat.app.L.f("%d sources", n) : com.mancat.app.L.t("Couldn't load this repository"));
+            });
+        };
+        field.setOnEditorActionListener((v, id, e) -> {
+            apply.run();
+            field.clearFocus();
+            ((android.view.inputmethod.InputMethodManager) a.getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(field.getWindowToken(), 0);
+            return true;
+        });
+        field.setOnFocusChangeListener((v, has) -> {
+            if (!has) apply.run();
+        });
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, -2);
+        fl.topMargin = Ui.dp(a, 10);
+        box.addView(field, fl);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = Ui.dp(a, 8);
+        box.addView(state, sl);
+        return box;
+    }
+
+    private View keyField(String title, String value, java.util.function.Consumer<String> save) {
+        Activity a = this;
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        TextView t = Ui.text(a, 15, 500, Ui.WHITE);
+        t.setText(title);
+        box.addView(t);
+        android.widget.EditText field = keyInput(value, save);
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, -2);
+        fl.topMargin = Ui.dp(a, 10);
+        box.addView(field, fl);
+        return box;
+    }
+
+    private android.widget.EditText keyInput(String value, java.util.function.Consumer<String> save) {
+        Activity a = this;
+        android.widget.EditText field = new android.widget.EditText(a);
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setTextColor(Ui.WHITE);
+        field.setHintTextColor(0x66FFFFFF);
+        field.setTextSize(14);
+        field.setHint(com.mancat.app.L.t("Paste your key"));
+        field.setText(value);
+        field.setBackground(Ui.round(a, 0x1AFFFFFF, 8));
+        field.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence c, int st, int n, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence c, int st, int before, int n) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                save.accept(e.toString());
+            }
+        });
+        return field;
+    }
+
+    private View language() {
+        Activity a = this;
+        String[] modes = new String[com.mancat.app.L.CODES.length + 1];
+        String[] names = new String[modes.length];
+        modes[0] = "auto";
+        names[0] = com.mancat.app.L.t("Automatic");
+        System.arraycopy(com.mancat.app.L.CODES, 0, modes, 1, com.mancat.app.L.CODES.length);
+        System.arraycopy(com.mancat.app.L.NAMES, 0, names, 1, com.mancat.app.L.NAMES.length);
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        LinearLayout text = new LinearLayout(a);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.text(a, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Language"));
+        text.addView(t);
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = Ui.text(a, 14, 600, Ui.WHITE);
+        value.setPadding(Ui.dp(a, 12), Ui.dp(a, 6), Ui.dp(a, 12), Ui.dp(a, 6));
+        value.setBackground(Ui.round(a, 0x26FFFFFF, 6));
+        int at = java.util.Arrays.asList(modes).indexOf(App.prefs().uiLang());
+        value.setText(names[Math.max(0, at)]);
+        LinearLayout.LayoutParams vl = new LinearLayout.LayoutParams(-2, -2);
+        vl.setMarginStart(Ui.dp(a, 16));
+        row.addView(value, vl);
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(row);
+        LinearLayout options = new LinearLayout(a);
+        options.setOrientation(LinearLayout.VERTICAL);
+        options.setVisibility(View.GONE);
+        box.addView(options, new LinearLayout.LayoutParams(-1, -2));
+        for (int i = 0; i < modes.length; i++) {
+            int idx = i;
+            LinearLayout opt = new LinearLayout(a);
+            opt.setGravity(Gravity.CENTER_VERTICAL);
+            opt.setPadding(Ui.dp(a, 24), 0, Ui.dp(a, 12), 0);
+            opt.setFocusable(true);
+            opt.setClickable(true);
+            boolean on = i == Math.max(0, at);
+            TextView ot = Ui.text(a, 15, on ? 600 : 400, on ? Ui.WHITE : Ui.DIM);
+            ot.setText(names[i]);
+            opt.addView(ot, new LinearLayout.LayoutParams(0, -2, 1));
+            if (on) opt.addView(Ui.icon(a, R.drawable.ic_check, 20, Ui.WHITE));
+            opt.setOnClickListener(v -> {
+                options.setVisibility(View.GONE);
+                if (modes[idx].equals(App.prefs().uiLang())) return;
+                String was = com.mancat.app.L.code();
+                App.prefs().setUiLang(modes[idx]);
+                com.mancat.app.L.update();
+                if (was.equals(com.mancat.app.L.code())) {
+                    fill();
+                    return;
+                }
+                SeriesActivity.CACHE.clear();
+                SeriesActivity.PREVIEW.clear();
+                com.mancat.source.Finder.languageChanged();
+                HomePhone.clearAbout();
+                android.content.Intent in = new android.content.Intent(a, MainActivity.class);
+                in.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(in);
+                overridePendingTransition(0, 0);
+            });
+            opt.setOnFocusChangeListener((v, f) -> v.setBackground(f ? Ui.round(a, 0x1EFFFFFF, 8) : null));
+            options.addView(opt, new LinearLayout.LayoutParams(-1, Ui.dp(a, 48)));
+        }
+        row.setOnClickListener(v -> options.setVisibility(options.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        row.setOnFocusChangeListener((v, f) -> v.setBackground(f ? Ui.round(a, 0x1EFFFFFF, 8) : null));
+        return box;
+    }
+
+    private int statusBar() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : Ui.dp(this, 24);
+    }
+
+    private View row(String title, Getter get, Setter set) {
+        Activity a = this;
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        LinearLayout text = new LinearLayout(a);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.text(a, 15, 500, Ui.WHITE);
+        t.setText(title);
+        text.addView(t);
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        FrameLayout track = new FrameLayout(a);
+        View knob = new View(a);
+        knob.setBackground(Ui.round(a, Ui.BG, 4));
+        FrameLayout.LayoutParams kl = new FrameLayout.LayoutParams(Ui.dp(a, 18), Ui.dp(a, 18), Gravity.CENTER_VERTICAL);
+        kl.leftMargin = Ui.dp(a, 3);
+        track.addView(knob, kl);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 24));
+        tl.setMarginStart(Ui.dp(a, 16));
+        row.addView(track, tl);
+        java.util.function.Consumer<Boolean> paint = move -> {
+            boolean on = get.get();
+            track.setBackground(Ui.round(a, on ? Ui.WHITE : 0x40FFFFFF, 6));
+            float x = on ? Ui.dp(a, 20) : 0;
+            if (move) knob.animate().translationX(x).setDuration(160).start();
+            else knob.setTranslationX(x);
+            knob.setBackground(Ui.round(a, on ? Ui.BG : 0xFFBDBDBD, 4));
+        };
+        paint.accept(false);
+        row.setOnClickListener(v -> {
+            set.set(!get.get());
+            paint.accept(true);
+        });
+        row.setOnFocusChangeListener((v, f) -> v.setBackground(f ? Ui.round(a, 0x1EFFFFFF, 8) : null));
+        return row;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        return Panic.on(this, e) || super.dispatchTouchEvent(e);
+    }
+}
