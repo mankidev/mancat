@@ -198,6 +198,7 @@ final class AniList {
 
     static List<String> topics(JsonObject m) {
         List<JsonObject> keep = new ArrayList<>();
+        List<JsonObject> weak = new ArrayList<>();
         boolean adult = mature(m);
         for (Object o : J.a(m, "tags")) {
             if (!(o instanceof JsonObject)) continue;
@@ -205,10 +206,15 @@ final class AniList {
             String n = t.getString("name", null);
             if (n == null || "Heterosexual".equals(n) || !t.containsKey("isMediaSpoiler") || t.getBoolean("isMediaSpoiler", true) || t.getBoolean("isGeneralSpoiler", false)) continue;
             if (t.getBoolean("isAdult", true) && !(adult && ADULT.contains(n))) continue;
-            if (GENERAL.contains(n) || t.getInt("rank", 0) < 50) continue;
-            keep.add(t);
+            if (GENERAL.contains(n) || t.getInt("rank", 0) < 20) continue;
+            if (t.getInt("rank", 0) < 50) weak.add(t);
+            else keep.add(t);
         }
         keep.sort((a, b) -> b.getInt("rank", 0) - a.getInt("rank", 0));
+        if (keep.size() < 3) {
+            weak.sort((a, b) -> b.getInt("rank", 0) - a.getInt("rank", 0));
+            for (JsonObject t : weak) if (keep.size() < 4) keep.add(t);
+        }
         List<String> out = new ArrayList<>();
         for (JsonObject t : keep) if (out.size() < 16) out.add(t.getString("name"));
         return out;

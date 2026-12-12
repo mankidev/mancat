@@ -1380,7 +1380,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cb != null) cb.setPrimaryClip(android.content.ClipData.newPlainText("title", show.title));
             v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, com.mancat.app.L.t("Title copied"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, com.mancat.app.L.t("Title copied"), Toast.LENGTH_SHORT).show();
             return true;
         });
         t.setMaxLines(4);

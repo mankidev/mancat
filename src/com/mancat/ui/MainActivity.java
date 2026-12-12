@@ -531,36 +531,69 @@ public final class MainActivity extends Activity {
                 }
                 List<Show> fav = ordered(Library.followIds());
                 List<Show> sec = ordered(Library.secretIds());
-                List<Show> alike = new ArrayList<>();
-                if (!sec.isEmpty()) {
-                    List<Integer> secretIds = new ArrayList<>(Library.secretIds());
-                    java.util.Map<Integer, Integer> reads = new java.util.HashMap<>();
-                    for (com.mancat.app.History.Item h : com.mancat.app.History.all()) {
-                        int n = Library.readCount(h.show);
-                        if (n > 0) reads.put(h.show, n);
-                    }
-                    for (int id : secretIds) {
-                        int n = Library.readCount(id);
-                        if (n > 0) reads.put(id, n);
-                    }
-                    for (Show s : App.api().secretAlike(secretIds, reads)) {
-                        if (Library.secret(s.id) || Library.follows(s.id)) continue;
-                        SeriesActivity.PREVIEW.put(s.id, s);
-                        alike.add(s);
-                        if (alike.size() >= 42) break;
-                    }
-                }
                 main.post(() -> {
                     if (isFinishing()) return;
                     liked = fav;
                     hidden = sec;
-                    hiddenAlike = alike;
                     watching = mine;
                     if (shows != null) render();
+                    main.removeCallbacks(lateAlike);
+                    main.postDelayed(lateAlike, 90000);
                 });
             } catch (Exception ignored) {
                 localVersion = -1;
             }
+        });
+    }
+
+    private final Runnable lateAlike = this::loadSecretAlike;
+    private String alikeKey;
+    private boolean alikeBusy;
+
+    private void loadSecretAlike() {
+        List<Integer> secretIds = new ArrayList<>(Library.secretIds());
+        String key = secretIds + "|" + Library.version() + "|" + App.prefs().mature();
+        if (alikeBusy || key.equals(alikeKey)) return;
+        main.removeCallbacks(lateAlike);
+        if (secretIds.isEmpty()) {
+            alikeKey = key;
+            hiddenAlike = new ArrayList<>();
+            return;
+        }
+        alikeBusy = true;
+        IO.execute(() -> {
+            List<Show> alike = new ArrayList<>();
+            boolean ok = false;
+            try {
+                java.util.Map<Integer, Integer> reads = new java.util.HashMap<>();
+                for (com.mancat.app.History.Item h : com.mancat.app.History.all()) {
+                    int n = Library.readCount(h.show);
+                    if (n > 0) reads.put(h.show, n);
+                }
+                for (int id : secretIds) {
+                    int n = Library.readCount(id);
+                    if (n > 0) reads.put(id, n);
+                }
+                for (Show s : App.api().secretAlike(secretIds, reads)) {
+                    if (Library.secret(s.id) || Library.follows(s.id)) continue;
+                    SeriesActivity.PREVIEW.put(s.id, s);
+                    alike.add(s);
+                    if (alike.size() >= 42) break;
+                }
+                ok = true;
+            } catch (Exception ignored) {
+            }
+            boolean done = ok;
+            main.post(() -> {
+                alikeBusy = false;
+                if (isFinishing() || !done) return;
+                alikeKey = key;
+                hiddenAlike = alike;
+                if (secretOpen && tab == 2) {
+                    tabKeys.remove(2);
+                    render();
+                }
+            });
         });
     }
 
@@ -958,7 +991,10 @@ public final class MainActivity extends Activity {
             View old = getChildAt(getChildCount() - 1);
             secretOpen = !secretOpen;
             tabKeys.remove(2);
-            if (secretOpen) performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+            if (secretOpen) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+                loadSecretAlike();
+            }
             View next = library();
             next.setAlpha(0f);
             float from = secretOpen ? 0.94f : 1.06f;
