@@ -1356,7 +1356,7 @@ public final class MainActivity extends Activity {
         discoverSpin.setVisibility(View.VISIBLE);
         DISCOVER.execute(() -> {
             try {
-                com.mancat.api.Api.Page got = App.api().browse(page, q, genre, "", page == 1);
+                com.mancat.api.Api.Page got = App.api().browse(page, q, genre, "", true);
                 for (Show s : got.shows) SeriesActivity.PREVIEW.put(s.id, s);
                 main.post(() -> {
                     if (isFinishing() || target != discoverGrid || !q.equals(discoverQuery) || !genre.equals(discoverGenre)) return;
