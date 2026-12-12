@@ -2887,6 +2887,10 @@ public final class Catalog {
         return rec;
     }
 
+    public JsonObject moreSimilarNow(int id, int page) throws Exception {
+        return urgently(() -> moreSimilar(id, page));
+    }
+
     public JsonObject moreSimilar(int id, int page) throws Exception {
         JsonObject self = cachedMedia(id, 0);
         JsonArray out = new JsonArray();

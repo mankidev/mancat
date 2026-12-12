@@ -117,10 +117,16 @@ public final class Details {
         new Thread(() -> {
             java.util.List<Show> got;
             try {
-                got = App.api().moreSimilar(id, next);
+                got = App.api().moreSimilar(id, next, true);
             } catch (Exception e) {
                 got = null;
             }
+            if (got != null && !got.isEmpty() && next < 20) new Thread(() -> {
+                try {
+                    App.api().moreSimilar(id, next + 1, true);
+                } catch (Exception ignored) {
+                }
+            }).start();
             java.util.List<Show> found = got;
             a.runOnUiThread(() -> {
                 loading = false;

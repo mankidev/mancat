@@ -111,8 +111,12 @@ public final class Api {
     }
 
     public List<Show> moreSimilar(int id, int page) throws IOException {
+        return moreSimilar(id, page, false);
+    }
+
+    public List<Show> moreSimilar(int id, int page, boolean now) throws IOException {
         List<Show> out = new ArrayList<>();
-        JsonArray a = local(() -> cat().dress(cat().moreSimilar(id, page))).getArray("shows");
+        JsonArray a = local(() -> cat().dress(now ? cat().moreSimilarNow(id, page) : cat().moreSimilar(id, page))).getArray("shows");
         if (a != null) for (int i = 0; i < a.size(); i++) out.add(new Show(a.getObject(i)));
         return out;
     }
