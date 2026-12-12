@@ -1259,7 +1259,8 @@ public final class Finder {
             }
             if (top <= told) return true;
             long week = 7L * 86400 * 1000;
-            long ahead = at > 0 && toldAt > 0 ? Math.max(0, at - toldAt) / week : 10;
+            long rawAt = at > 0 ? at : System.currentTimeMillis();
+            long ahead = toldAt > 0 ? Math.max(0, rawAt - toldAt) / week : 10;
             return top - told <= 3 + ahead;
         }
 
