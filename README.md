@@ -23,7 +23,7 @@ Get the APK from [Releases](https://github.com/mankidev/mancat/releases/latest).
 - Chapters in your language first, then English, then raw
 - Live translation of speech bubbles
 - Similar series from several recommendation lists
-- Gallery, public user lists and a private library
+- Gallery, public user lists and a private library (hold the heart to save, spread two fingers in Library to see it)
 - Sources come from a repository you add in Settings
 
 ## How it works
