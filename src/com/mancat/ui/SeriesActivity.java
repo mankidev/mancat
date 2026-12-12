@@ -60,8 +60,17 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     public static void open(Context c, int id, boolean expanded) {
+        open(c, id, expanded, null);
+    }
+
+    public static void open(Context c, int id, boolean expanded, String art) {
         App.prefs().addInterest(id);
-        c.startActivity(new Intent(c, SeriesActivity.class).putExtra("id", id).putExtra("expanded", expanded));
+        c.startActivity(new Intent(c, SeriesActivity.class).putExtra("id", id).putExtra("expanded", expanded).putExtra("art", art));
+    }
+
+    private String art() {
+        String given = getIntent().getStringExtra("art");
+        return given != null && App.prefs().cover(show.id) == null ? given : show.art();
     }
 
     @Override
@@ -622,7 +631,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         ImageView back = new Blurred(this);
         backView = back;
         back.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        String art = show.art();
+        String art = art();
         Images.load(back, art, Ui.dp(this, 160));
         bg.addView(back, new FrameLayout.LayoutParams(-1, -1));
         View dark = new View(this);
@@ -662,7 +671,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         cover.setClipToOutline(true);
 
         if (oldCover != null) cover.setImageDrawable(oldCover);
-        String coverUrl = show.art();
+        String coverUrl = art();
         if (coverUrl != null) Images.direct(cover, coverUrl, cw);
         coverView = cover;
         cover.setOnLongClickListener(v -> {
@@ -1176,7 +1185,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             sharp.setAlpha(0f);
             firstSharp = sharp;
             page.addView(sharp, new FrameLayout.LayoutParams(-1, -1));
-            String url = show.art();
+            String url = art();
             Images.load(sharp, url, tw, b -> main.post(() -> sharp.animate().alpha(1f).setDuration(220).setInterpolator(ease).start()));
             strip.addView(page, new LinearLayout.LayoutParams(cw, ch));
         }

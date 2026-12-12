@@ -64,6 +64,14 @@ public final class Api {
         public boolean next;
     }
 
+    public boolean hiddenReal() {
+        try {
+            return cat().hiddenReal();
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
     public List<Show> hidden() {
         List<Show> out = new ArrayList<>();
         try {

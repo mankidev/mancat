@@ -39,7 +39,54 @@ public final class Catalog {
     private final Map<String, Future<JsonObject>> pending = new HashMap<>();
     private final android.content.SharedPreferences mdIds;
 
+    private final Context app;
+    private JsonArray seed;
+    private String seedLang;
+    private volatile boolean hiddenReal;
+
+    public boolean hiddenReal() {
+        return hiddenReal;
+    }
+
+    private synchronized JsonArray seed() {
+        if (seed != null && Community.lang.equals(seedLang)) return seed;
+        JsonArray out = new JsonArray();
+        try (java.io.InputStream in = app.getAssets().open("seed/hero.json")) {
+            for (Object x : com.grack.nanojson.JsonParser.array().from(in)) {
+                if (!(x instanceof JsonObject)) continue;
+                JsonObject o = J.copy((JsonObject) x);
+                Object ov = o.remove("ov");
+                String text = ov instanceof JsonObject ? J.s(ov, Community.lang) : "";
+                if (text.isEmpty() && ov instanceof JsonObject) text = J.s(ov, "en");
+                o.put("overview", text);
+                out.add(o);
+            }
+        } catch (Exception ignored) {
+        }
+        java.io.File dir = new java.io.File(app.getCacheDir(), "img");
+        dir.mkdirs();
+        try {
+            String[] names = app.getAssets().list("seed/img");
+            if (names != null) for (String n : names) {
+                java.io.File f = new java.io.File(dir, n);
+                if (f.exists()) continue;
+                java.io.File tmp = new java.io.File(dir, n + ".tmp");
+                try (java.io.InputStream in = app.getAssets().open("seed/img/" + n); java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int r;
+                    while ((r = in.read(buf)) > 0) os.write(buf, 0, r);
+                }
+                if (!tmp.renameTo(f)) tmp.delete();
+            }
+        } catch (Exception ignored) {
+        }
+        seed = out;
+        seedLang = Community.lang;
+        return out;
+    }
+
     private Catalog(Context c) {
+        app = c.getApplicationContext();
         store = new Store(c.getApplicationContext());
         store.forget("purge:nobl1", "%");
         mdIds = c.getApplicationContext().getSharedPreferences("mdids", Context.MODE_PRIVATE);
@@ -1489,7 +1536,13 @@ public final class Catalog {
                 });
             }
         }
-        return J.obj("shows", old instanceof JsonArray ? old : new JsonArray());
+        JsonArray real = old instanceof JsonArray ? (JsonArray) old : new JsonArray();
+        hiddenReal = !real.isEmpty();
+        JsonArray out = new JsonArray();
+        Set<Integer> have = new HashSet<>();
+        for (Object x : real) if (x instanceof JsonObject && have.add(J.i(x, "id", 0))) out.add(x);
+        for (Object x : seed()) if (have.add(J.i(x, "id", 0))) out.add(x);
+        return J.obj("shows", out);
     }
 
     public JsonObject home() throws Exception {

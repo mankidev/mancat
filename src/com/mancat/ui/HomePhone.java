@@ -268,7 +268,10 @@ final class HomePhone {
             pg.root.setOnClickListener(v -> {
                 if (pending >= 0 || (settle != null && settle.isRunning())) return;
                 if (SystemClock.uptimeMillis() - selectedAt < 350) return;
-                open(current);
+                Show s = current;
+                if (s == null) return;
+                String art = s.hero != null ? s.hero.replace("/original/", "/w500/") : s.poster != null && !s.custom() ? Api.img("w500", s.poster) : null;
+                SeriesActivity.open(a, s.id, false, art);
             });
         }
         hero.addView(other.root, new FrameLayout.LayoutParams(-1, -1));

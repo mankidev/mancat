@@ -249,7 +249,7 @@ public final class MainActivity extends Activity {
                 List<Show> hid = App.api().hidden();
                 for (Show s : hid) SeriesActivity.PREVIEW.putIfAbsent(s.id, s);
                 hiddenShows = hid;
-                if (hid.isEmpty()) main.postDelayed(this::retryHidden, 3000);
+                if (hid.isEmpty() || !App.api().hiddenReal()) main.postDelayed(this::retryHidden, 3000);
                 if (App.api().homePartial) App.api().whenHomeReady(this::refreshHome);
                 main.post(() -> {
                     all = list;
@@ -303,12 +303,22 @@ public final class MainActivity extends Activity {
             List<Show> hid = App.api().hidden();
             main.post(() -> {
                 if (isFinishing()) return;
-                if (hid.isEmpty()) {
+                if (hid.isEmpty() || !App.api().hiddenReal()) {
+                    if (hiddenShows.isEmpty() && !hid.isEmpty()) {
+                        hiddenShows = hid;
+                        tabKeys.remove(0);
+                        tabViews.remove(0);
+                        if (tab == 0) render();
+                    }
                     main.postDelayed(this::retryHidden, hiddenTries < 20 ? 3000 : 15000);
                     return;
                 }
                 for (Show s : hid) SeriesActivity.PREVIEW.putIfAbsent(s.id, s);
-                hiddenShows = hid;
+                List<Show> merged = new ArrayList<>(hiddenShows);
+                java.util.Set<Integer> had = new java.util.HashSet<>();
+                for (Show s : merged) had.add(s.id);
+                for (Show s : hid) if (had.add(s.id)) merged.add(s);
+                hiddenShows = merged;
                 tabKeys.remove(0);
                 tabViews.remove(0);
                 if (tab == 0) render();
@@ -389,13 +399,6 @@ public final class MainActivity extends Activity {
                     pushMore(rows);
                 } catch (Exception e) {
                     err.append("moreSimilar: ").append(e).append('\n');
-                }
-                try {
-                    List<Api.Stack> st = App.api().stacks(last, 1500, null);
-                    rows.add(new Object[]{com.mancat.app.L.t("Community lists"), st.size() > 12 ? st.subList(0, 12) : st});
-                    pushMore(rows);
-                } catch (Exception e) {
-                    err.append("stacks: ").append(e).append('\n');
                 }
             }
             java.util.Set<String> leads = new java.util.HashSet<>();
@@ -754,9 +757,9 @@ public final class MainActivity extends Activity {
             List<Show> suggested = visible(recs);
             List<Show> tiles = new ArrayList<>();
             java.util.Set<Integer> tileIds = new java.util.HashSet<>();
-            for (Show s : visible(hiddenShows)) if (s.logo != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
-            for (Show s : shows) if (s.logo != null && s.hero != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
-            for (Show s : visible(recs)) if (s.logo != null && s.hero != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : visible(hiddenShows)) if (s.logo != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : shows) if (s.logo != null && s.hero != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : visible(recs)) if (s.logo != null && s.hero != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
             List<Show> cards = new ArrayList<>();
             for (Show s : followed.isEmpty() ? shows : followed) if (s.latest != null) cards.add(s);
             cards = head(cards, 16);
