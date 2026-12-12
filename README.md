@@ -21,7 +21,7 @@ Get the APK from [Releases](https://github.com/mankidev/mancat/releases/latest).
 
 - Series details from AniList, MyAnimeList, MangaDex and MangaUpdates
 - Chapters in your language first, then English, then raw
-- Speech bubbles translated on the page
+- Live translation of speech bubbles
 - Similar series from several recommendation lists
 - Gallery, public user lists and a private library
 - Sources come from a repository you add in Settings
