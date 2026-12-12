@@ -543,6 +543,27 @@ public final class Catalog {
     }
 
     public JsonObject browse(int page, String query, String genre, String sort, boolean front) throws Exception {
+        if (genre.isEmpty() && query.contains("#")) {
+            String[] parts = query.split("#");
+            String text = parts[0].trim();
+            List<String> picked = new ArrayList<>();
+            boolean adultOk = com.mancat.app.App.prefs().mature();
+            for (int i = 1; i < parts.length; i++) {
+                String t = parts[i].trim();
+                if (t.isEmpty()) continue;
+                String g = genreOf(t);
+                if (g == null) {
+                    if (!adultOk && (AniList.ADULT.contains(t) || "Hentai".equalsIgnoreCase(t))) continue;
+                    g = t;
+                }
+                if (!picked.contains(g)) picked.add(g);
+            }
+            if (!picked.isEmpty()) {
+                String many = String.join("|", picked);
+                String order = sort.isEmpty() ? "popular" : sort;
+                return urgently(() -> browseAny(page, text, many, order, front));
+            }
+        }
         String asked = genre.isEmpty() ? genreOf(query) : null;
         if (asked != null) return urgently(() -> browseAny(page, "", asked, sort.isEmpty() ? "popular" : sort, front));
         if (genre.isEmpty() && query.contains(",")) {
@@ -571,28 +592,28 @@ public final class Catalog {
 
     static {
         String[][] words = {
-                {"Action", "action", "aksiyon"}, {"Adventure", "adventure", "macera"}, {"Comedy", "comedy", "komedi"},
-                {"Drama", "drama", "dram"}, {"Fantasy", "fantasy", "fantastik", "fantezi"}, {"Horror", "horror", "korku"},
-                {"Mahou Shoujo", "mahoushoujo", "magicalgirl", "buyucukiz"}, {"Mecha", "mecha", "mech"},
-                {"Music", "music", "muzik"}, {"Mystery", "mystery", "gizem"}, {"Psychological", "psychological", "psikolojik"},
-                {"Romance", "romance", "romantik", "romantizm"}, {"Sci-Fi", "scifi", "sciencefiction", "bilimkurgu"},
-                {"Slice of Life", "sliceoflife", "gunlukyasam"}, {"Sports", "sports", "sport", "spor"},
-                {"Supernatural", "supernatural", "dogaustu"}, {"Thriller", "thriller", "gerilim"},
+                {"Action", "action"}, {"Adventure", "adventure"}, {"Comedy", "comedy"},
+                {"Drama", "drama"}, {"Fantasy", "fantasy"}, {"Horror", "horror"},
+                {"Mahou Shoujo", "mahoushoujo", "magicalgirl"}, {"Mecha", "mecha", "mech"},
+                {"Music", "music"}, {"Mystery", "mystery"}, {"Psychological", "psychological"},
+                {"Romance", "romance"}, {"Sci-Fi", "scifi", "sciencefiction"},
+                {"Slice of Life", "sliceoflife"}, {"Sports", "sports", "sport"},
+                {"Supernatural", "supernatural"}, {"Thriller", "thriller"},
                 {"Ecchi", "ecchi", "etchi"}, {"Hentai", "hentai"},
                 {"Manga", "manga"}, {"Manhwa", "manhwa", "webtoon"}, {"Manhua", "manhua"},
-                {"Isekai", "isekai"}, {"Harem", "harem"}, {"Reverse Harem", "reverseharem", "tersharem"},
-                {"School", "school", "okul"}, {"Shounen", "shounen", "shonen"}, {"Shoujo", "shoujo", "shojo"},
-                {"Seinen", "seinen"}, {"Josei", "josei"}, {"Military", "military", "askeri"}, {"Historical", "historical", "tarihi"},
-                {"Martial Arts", "martialarts", "dovussanatlari"}, {"Super Power", "superpower", "superpowers", "superguc"},
-                {"Vampire", "vampire", "vampir"}, {"Time Loop", "timeloop", "zamandongusu"},
-                {"Time Manipulation", "timetravel", "zamanyolculugu"}, {"Survival", "survival", "hayattakalma"},
-                {"Magic", "magic", "buyu"}, {"Gore", "gore"}, {"Idol", "idol"}, {"Iyashikei", "iyashikei"},
-                {"Zombie", "zombie", "zombi"}, {"Detective", "detective", "dedektif"}, {"Revenge", "revenge", "intikam"},
-                {"Villainess", "villainess"}, {"Video Games", "videogames", "videogame"}, {"Food", "food", "cooking", "yemek"},
-                {"Samurai", "samurai", "samuray"}, {"Ninja", "ninja"}, {"Demons", "demons", "demon", "seytan", "iblis"},
-                {"Space", "space", "uzay"}, {"Post-Apocalyptic", "postapocalyptic", "kiyametsonrasi"},
-                {"Dungeon", "dungeon", "zindan"}, {"Tragedy", "tragedy", "trajedi"},
-                {"Reincarnation", "reincarnation", "reenkarnasyon"}, {"Murim", "murim"}, {"Cultivation", "cultivation", "kultivasyon"}
+                {"Isekai", "isekai"}, {"Harem", "harem"}, {"Reverse Harem", "reverseharem"},
+                {"School", "school"}, {"Shounen", "shounen", "shonen"}, {"Shoujo", "shoujo", "shojo"},
+                {"Seinen", "seinen"}, {"Josei", "josei"}, {"Military", "military"}, {"Historical", "historical"},
+                {"Martial Arts", "martialarts"}, {"Super Power", "superpower", "superpowers"},
+                {"Vampire", "vampire"}, {"Time Loop", "timeloop"},
+                {"Time Manipulation", "timetravel"}, {"Survival", "survival"},
+                {"Magic", "magic"}, {"Gore", "gore"}, {"Idol", "idol"}, {"Iyashikei", "iyashikei"},
+                {"Zombie", "zombie"}, {"Detective", "detective"}, {"Revenge", "revenge"},
+                {"Villainess", "villainess"}, {"Video Games", "videogames", "videogame"}, {"Food", "food", "cooking"},
+                {"Samurai", "samurai"}, {"Ninja", "ninja"}, {"Demons", "demons", "demon"},
+                {"Space", "space"}, {"Post-Apocalyptic", "postapocalyptic"},
+                {"Dungeon", "dungeon"}, {"Tragedy", "tragedy"},
+                {"Reincarnation", "reincarnation"}, {"Murim", "murim"}, {"Cultivation", "cultivation"}
         };
         for (String[] w : words) for (int i = 1; i < w.length; i++) GENRE_WORDS.put(w[i], w[0]);
         for (String t : AniList.ADULT) GENRE_WORDS.put(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", ""), t);

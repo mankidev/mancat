@@ -70,10 +70,14 @@ public final class MainActivity extends Activity {
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
+        String q = intent.getStringExtra("query");
         String g = intent.getStringExtra("genre");
-        if (g == null || g.isEmpty()) return;
-        discoverGenre = g;
-        discoverQuery = "";
+        if ((g == null || g.isEmpty()) && (q == null || q.isEmpty())) return;
+        discoverGenre = q != null && !q.isEmpty() ? "" : g;
+        discoverQuery = q != null && !q.isEmpty() ? q : "";
+        discoverCommit = discoverQuery;
+        tabKeys.remove(1);
+        tabViews.remove(1);
         tab = 1;
         showNav(true);
         for (int k = 0; k < navIcons.size(); k++) {

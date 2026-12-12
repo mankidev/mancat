@@ -1509,7 +1509,9 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         c.setGravity(Gravity.CENTER);
         c.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         c.setBackground(Ui.round(this, 0x2EFFFFFF, 8));
-        c.setOnClickListener(v -> StackActivity.genre(this, g));
+        c.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("query", "#" + g)));
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 32));
         if (row.getChildCount() > 0) cl.setMarginStart(Ui.dp(this, 8));
         row.addView(c, cl);
