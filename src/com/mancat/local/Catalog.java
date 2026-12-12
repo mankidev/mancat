@@ -94,6 +94,18 @@ public final class Catalog {
         tmdb = new Tmdb(store, inner);
         translate = new Translate(store, inner);
         store.trim(30L * 86400);
+        seedHome();
+    }
+
+    private void seedHome() {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(app.getAssets().open("seed/home.tsv"), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) store.putStaleIfMissing(line.substring(0, tab), line.substring(tab + 1));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static synchronized Catalog get(Context c) {
@@ -826,6 +838,7 @@ public final class Catalog {
 
     public void clearCache() {
         store.clear();
+        seedHome();
     }
 
     private List<Integer> adultIds(int id) throws Exception {

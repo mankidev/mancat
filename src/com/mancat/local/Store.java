@@ -39,6 +39,14 @@ final class Store {
         db.insertWithOnConflict("cache", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    synchronized void putStaleIfMissing(String key, String json) {
+        ContentValues v = new ContentValues();
+        v.put("key", key);
+        v.put("value", json);
+        v.put("at", 1L);
+        db.insertWithOnConflict("cache", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
     synchronized void forget(String marker, String... patterns) {
         if (get(marker, 0) == null) for (String p : patterns) db.delete("cache", "key like ?", new String[]{p});
         put(marker, 1);
