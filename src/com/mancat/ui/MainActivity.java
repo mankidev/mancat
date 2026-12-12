@@ -363,98 +363,132 @@ public final class MainActivity extends Activity {
         if (k.equals(moreKey)) return;
         moreKey = k;
         int last = seeds.isEmpty() ? 0 : seeds.get(0);
-        IO.execute(() -> {
-            List<String[]> warm = new ArrayList<>();
-            for (String[] g : GENERAL) warm.add(new String[]{g[1], g[2]});
-            for (String g : CATEGORIES) warm.add(new String[]{g, ""});
-            App.api().warmBrowse(warm);
-            StringBuilder err = new StringBuilder();
-            List<Object[]> rows = new ArrayList<>();
-            List<Show> mine = new ArrayList<>();
-            try {
-                mine = App.api().shows(seeds);
-            } catch (Exception e) {
-                err.append("shows: ").append(e).append('\n');
+        List<Object[]> personal = new ArrayList<>();
+        List<Object[]> general = new ArrayList<>();
+        java.util.Set<String> topGenres = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+        Runnable push = () -> {
+            List<Object[]> all = new ArrayList<>();
+            synchronized (personal) {
+                all.addAll(personal);
             }
-            if (!seeds.isEmpty()) try {
-                List<Show> r = fresh(visible(App.api().recommend(seeds)), seeds);
-                rows.add(new Object[]{com.mancat.app.L.t("For you"), head(r, 20)});
-                pushMore(rows);
-            } catch (Exception e) {
-                err.append("recommend: ").append(e).append('\n');
+            synchronized (general) {
+                for (Object[] r : general) if (r.length < 4 || !topGenres.contains((String) r[3])) all.add(r);
             }
-            Show lastShow = null;
-            for (Show s : mine) if (s.id == last) lastShow = s;
-            if (lastShow != null) {
-                try {
-                    List<Show> r = fresh(visible(App.api().moreSimilar(last, 1)), seeds);
-                    rows.add(new Object[]{com.mancat.app.L.f("Because you read %s", Show.clean(lastShow.title)), head(r, 20)});
-                    pushMore(rows);
-                } catch (Exception e) {
-                    err.append("moreSimilar: ").append(e).append('\n');
-                }
+            pushMore(all);
+        };
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(2);
+        Runnable finish = () -> {
+            if (left.decrementAndGet() > 0) return;
+            int n;
+            synchronized (personal) {
+                n = personal.size();
             }
-            java.util.Set<String> leads = new java.util.HashSet<>();
-            java.util.Map<String, Integer> count = new java.util.HashMap<>();
-            for (Show s : mine) for (String g : s.genres) count.merge(g, 1, Integer::sum);
-            List<String> top = new ArrayList<>(count.keySet());
-            java.util.Collections.sort(top, (x, y) -> count.get(y) - count.get(x));
-            for (String g : top.subList(0, Math.min(3, top.size()))) {
-                if (count.get(g) < 2) break;
-                try {
-                    List<Show> r = fresh(visible(App.api().browse(1, "", g, "").shows), seeds);
-                    rows.add(new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20)});
-                    pushMore(rows);
-                } catch (Exception e) {
-                    err.append("browse: ").append(e).append('\n');
-                }
+            synchronized (general) {
+                n += general.size();
             }
-            for (String[] g : GENERAL) {
-                try {
-                    List<Show> r = fresh(visible(App.api().browse(1, "", g[1], g[2]).shows), seeds);
-                    rows.add(new Object[]{com.mancat.app.L.t(g[0]), head(r, 20), true});
-                    pushMore(rows);
-                } catch (Exception e) {
-                    err.append(g[0]).append(": ").append(e).append('\n');
-                }
-            }
-            try {
-                List<Show> r = fresh(visible(pool("", "mdnew")), seeds);
-                if (!r.isEmpty()) {
-                    rows.add(new Object[]{com.mancat.app.L.t("Fresh finds"), head(mix(r, "mdnew", leads), 20), true});
-                    pushMore(rows);
-                }
-            } catch (Exception e) {
-                err.append("fresh finds: ").append(e).append('\n');
-            }
-            for (String g : CATEGORIES) {
-                if (top.subList(0, Math.min(3, top.size())).contains(g) && count.get(g) >= 2) continue;
-                try {
-                    List<Show> r = fresh(visible(pool(g, "")), seeds);
-                    rows.add(new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20), true});
-                    pushMore(rows);
-                } catch (Exception e) {
-                    err.append(g).append(": ").append(e).append('\n');
-                }
-            }
-            rows.removeIf(r -> ((List<?>) r[1]).isEmpty());
-            if (err.length() > 0 || rows.isEmpty()) App.report("mancat-oneriler-" + System.currentTimeMillis() + ".txt", "seeds " + seeds + "\nrows " + rows.size() + "\n" + err);
-            if (rows.isEmpty()) main.post(() -> {
+            if (n == 0) main.post(() -> {
                 if (isFinishing()) return;
                 moreKey = null;
                 if (moreTries++ < 5) main.postDelayed(this::loadMore, 20000);
             });
+        };
+        java.util.function.BiConsumer<List<Object[]>, Object[]> add = (list, row) -> {
+            if (((List<?>) row[1]).isEmpty()) return;
+            synchronized (list) {
+                list.add(row);
+            }
+            push.run();
+        };
+        java.util.Set<String> leads = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+        IO.execute(() -> {
+            try {
+                List<String[]> warm = new ArrayList<>();
+                for (String[] g : GENERAL) warm.add(new String[]{g[1], g[2]});
+                for (String g : CATEGORIES) warm.add(new String[]{g, ""});
+                App.api().warmBrowse(warm);
+                for (String[] g : GENERAL) {
+                    try {
+                        add.accept(general, new Object[]{com.mancat.app.L.t(g[0]), head(fresh(visible(App.api().browse(1, "", g[1], g[2]).shows), seeds), 20), true});
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    List<Show> r = fresh(visible(pool("", "mdnew")), seeds);
+                    add.accept(general, new Object[]{com.mancat.app.L.t("Fresh finds"), head(mix(r, "mdnew", leads), 20), true});
+                } catch (Exception ignored) {
+                }
+                for (String g : CATEGORIES) {
+                    try {
+                        List<Show> r = fresh(visible(pool(g, "")), seeds);
+                        add.accept(general, new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20), true, g});
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                finish.run();
+            }
         });
+        if (seeds.isEmpty()) {
+            finish.run();
+            return;
+        }
+        IO.execute(() -> {
+            try {
+                List<Show> mine = new ArrayList<>();
+                try {
+                    mine = App.api().shows(seeds);
+                } catch (Exception ignored) {
+                }
+                try {
+                    add.accept(personal, new Object[]{com.mancat.app.L.t("For you"), head(fresh(visible(App.api().recommend(seeds)), seeds), 20)});
+                } catch (Exception ignored) {
+                }
+                Show lastShow = null;
+                for (Show s : mine) if (s.id == last) lastShow = s;
+                if (lastShow != null) {
+                    try {
+                        add.accept(personal, new Object[]{com.mancat.app.L.f("Because you read %s", Show.clean(lastShow.title)), head(fresh(visible(App.api().moreSimilar(last, 1)), seeds), 20)});
+                    } catch (Exception ignored) {
+                    }
+                }
+                java.util.Map<String, Integer> count = new java.util.HashMap<>();
+                for (Show s : mine) for (String g : s.genres) count.merge(g, 1, Integer::sum);
+                List<String> top = new ArrayList<>(count.keySet());
+                java.util.Collections.sort(top, (x, y) -> count.get(y) - count.get(x));
+                for (String g : top.subList(0, Math.min(3, top.size()))) {
+                    if (count.get(g) < 2) break;
+                    try {
+                        List<Show> r = fresh(visible(App.api().browse(1, "", g, "").shows), seeds);
+                        topGenres.add(g);
+                        add.accept(personal, new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20)});
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                finish.run();
+            }
+        });
+    }
+
+    private volatile List<Object[]> nextMore;
+    private final Runnable flushMore = this::flushMore;
+
+    private void flushMore() {
+        List<Object[]> snap = nextMore;
+        if (snap == null || isFinishing()) return;
+        nextMore = null;
+        moreRows = snap;
+        if (phone != null) phone.updateMore(snap);
     }
 
     private void pushMore(List<Object[]> rows) {
         List<Object[]> snap = new ArrayList<>();
         for (Object[] r : rows) if (!((List<?>) r[1]).isEmpty()) snap.add(r);
         if (snap.isEmpty()) return;
+        nextMore = snap;
         main.post(() -> {
-            if (isFinishing()) return;
-            moreRows = snap;
-            if (phone != null) phone.updateMore(snap);
+            main.removeCallbacks(flushMore);
+            main.postDelayed(flushMore, moreRows == null ? 600 : 300);
         });
     }
 
