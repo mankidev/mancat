@@ -241,5 +241,8 @@
  "Paste the repository link": "Dán liên kết kho",
  "Add a repository link to find chapters": "Thêm liên kết kho để tìm chương",
  "%d sources": "%d nguồn",
- "Couldn't load this repository": "Không tải được kho này"
+ "Couldn't load this repository": "Không tải được kho này",
+ "Copy log": "Sao chép nhật ký",
+ "Show raw": "Hiện bản raw",
+ "No raw version of this chapter": "Chương này không có bản raw"
 }

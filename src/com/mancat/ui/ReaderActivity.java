@@ -319,7 +319,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         translateCell.addView(translateSpin, new FrameLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28), Gravity.CENTER));
         devBtn = Ui.icon(this, R.drawable.ic_wrench, 20, Ui.WHITE);
         devBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        devBtn.setOnClickListener(v -> copyTrace());
+        devBtn.setOnClickListener(v -> devMenu());
         devBtn.setVisibility(App.prefs().dev() ? View.VISIBLE : View.GONE);
         tb.addView(devBtn, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         ImageView dl = Ui.icon(this, R.drawable.ic_download, 22, Ui.WHITE);
@@ -393,6 +393,36 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
 
     private boolean fullMode() {
         return translateOn && trMode == 1;
+    }
+
+    private void devMenu() {
+        if (trMenu != null) {
+            trMenu.dismiss();
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(this, 0xF21C1C1C, 14));
+        int p = Ui.dp(this, 6);
+        box.setPadding(p, p, p, p);
+        box.addView(menuRow(R.drawable.ic_scan_text, com.mancat.app.L.t("Copy log"), false, this::copyTrace));
+        box.addView(menuRow(R.drawable.ic_languages, com.mancat.app.L.t("Show raw"), false, this::showRaw));
+        android.widget.PopupWindow w = new android.widget.PopupWindow(box, Ui.dp(this, 220), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        w.setOutsideTouchable(true);
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        w.setElevation(Ui.dp(this, 8));
+        w.setOnDismissListener(() -> trMenu = null);
+        trMenu = w;
+        w.showAsDropDown(devBtn, -Ui.dp(this, 176), Ui.dp(this, 4));
+    }
+
+    private void showRaw() {
+        Finder.Entry raw = show == null ? null : Finder.rawEntry(show.id, entry);
+        if (raw == null) {
+            android.widget.Toast.makeText(this, com.mancat.app.L.t("No raw version of this chapter"), android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        start(raw, readingAt());
     }
 
     private void translateMenu() {

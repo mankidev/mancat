@@ -126,10 +126,6 @@ public final class History {
         return out;
     }
 
-    public static synchronized List<Item> secret() {
-        return new ArrayList<>(items);
-    }
-
     public static synchronized List<Item> resumable() {
         List<Item> out = new ArrayList<>();
         if (!on()) return out;

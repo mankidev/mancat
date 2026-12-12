@@ -238,5 +238,8 @@
  "Paste the repository link": "Depo bağlantısını yapıştır",
  "Add a repository link to find chapters": "Bölüm bulmak için bir depo bağlantısı ekle",
  "%d sources": "%d kaynak",
- "Couldn't load this repository": "Bu depo yüklenemedi"
+ "Couldn't load this repository": "Bu depo yüklenemedi",
+ "Copy log": "Kaydı kopyala",
+ "Show raw": "Ham halini göster",
+ "No raw version of this chapter": "Bu bölümün ham hali yok"
 }

@@ -241,5 +241,8 @@
  "Paste the repository link": "Tempel tautan repositori",
  "Add a repository link to find chapters": "Tambahkan tautan repositori untuk menemukan bab",
  "%d sources": "%d sumber",
- "Couldn't load this repository": "Repositori ini tidak bisa dimuat"
+ "Couldn't load this repository": "Repositori ini tidak bisa dimuat",
+ "Copy log": "Salin log",
+ "Show raw": "Tampilkan raw",
+ "No raw version of this chapter": "Bab ini tidak punya versi raw"
 }

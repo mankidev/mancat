@@ -50,6 +50,26 @@ public final class Finder {
         return t;
     });
 
+    public static Entry rawEntry(int show, Entry e) {
+        Job j = JOBS.get(show);
+        if (j == null || e == null) return null;
+        Entry out = new Entry(e.key, e.number);
+        out.title = e.title;
+        synchronized (j) {
+            for (Map.Entry<String, List<Chapter>> l : j.lists.entrySet()) {
+                SourceInfo info = Sources.info(l.getKey());
+                Match m = j.matches.get(l.getKey());
+                if (info == null || m == null || !isRaw(info.lang)) continue;
+                for (Chapter c : l.getValue()) {
+                    if (!e.key.equals(Chapter.key(c))) continue;
+                    out.options.add(new Option(l.getKey(), info.lang, m.manga, c, Sources.quality(l.getKey())));
+                    break;
+                }
+            }
+        }
+        return out.options.isEmpty() ? null : out;
+    }
+
     public static void languageChanged() {
         JOBS.clear();
     }

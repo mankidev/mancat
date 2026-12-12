@@ -39,7 +39,6 @@ public final class MainActivity extends Activity {
     private List<Show> hidden;
     private List<Show> hiddenAlike;
     private boolean secretOpen;
-    private boolean secretHistory;
     private boolean tv;
     private int tab;
     private final List<ImageView> navIcons = new ArrayList<>();
@@ -125,7 +124,6 @@ public final class MainActivity extends Activity {
         launching = false;
         if (own || !secretOpen) return;
         secretOpen = false;
-        secretHistory = false;
         tabKeys.remove(2);
         if (tab == 2 && shows != null) render();
     }
@@ -703,7 +701,6 @@ public final class MainActivity extends Activity {
         tab = index;
         if (secretOpen) {
             secretOpen = false;
-            secretHistory = false;
             tabKeys.remove(2);
         }
         if (shows != null) render();
@@ -713,18 +710,11 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (secretOpen && secretHistory && tab == 2) {
-            secretHistory = false;
-            tabKeys.remove(2);
-            render();
-            return;
-        }
         if (secretOpen && tab == 2) {
             View v = tabViews.get(2);
             if (v instanceof Pinch) ((Pinch) v).swap();
             else {
                 secretOpen = false;
-                secretHistory = false;
                 tabKeys.remove(2);
                 render();
             }
@@ -802,22 +792,12 @@ public final class MainActivity extends Activity {
     }
 
     private View library() {
-        if (secretOpen && secretHistory) {
-            List<com.mancat.app.History.Item> hist = com.mancat.app.History.secret();
-            String title = com.mancat.app.L.t("secret past");
-            View old = traces(hist);
-            if (hist.isEmpty() && old == null) return empty(title, com.mancat.app.L.t("Chapters you read show up here."));
-            View g = history(hist, title);
-            if (old != null) ((LinearLayout) ((ScrollView) g).getChildAt(0)).addView(old);
-            return g;
-        }
         if (secretOpen) {
             List<Show> sec = current(hidden, Library.secretIds());
             String title = com.mancat.app.L.t("Secret likes");
-            if (sec.isEmpty() && Library.users(true).isEmpty()) return pastButton(empty(title, com.mancat.app.L.t("Series you like in secret by holding the heart button show up here.")));
+            if (sec.isEmpty() && Library.users(true).isEmpty()) return empty(title, com.mancat.app.L.t("Series you like in secret by holding the heart button show up here."));
             View g = grid(title, sec);
             LinearLayout col = (LinearLayout) ((ScrollView) g).getChildAt(0);
-            pastButton(col);
             View people = userRow(true);
             if (people != null) col.addView(people, 1);
             if (hiddenAlike != null && !hiddenAlike.isEmpty()) {
@@ -931,7 +911,6 @@ public final class MainActivity extends Activity {
         void swap() {
             View old = getChildAt(getChildCount() - 1);
             secretOpen = !secretOpen;
-            secretHistory = false;
             tabKeys.remove(2);
             if (secretOpen) performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
             View next = library();
@@ -1040,78 +1019,6 @@ public final class MainActivity extends Activity {
         if (m < 1440) return com.mancat.app.L.f("%s h ago", m / 60);
         if (m < 2880) return com.mancat.app.L.t("Yesterday");
         return com.mancat.app.L.f("%s days ago", m / 1440);
-    }
-
-    private View pastButton(View page) {
-        LinearLayout col = (LinearLayout) page;
-        LinearLayout head = (LinearLayout) col.getChildAt(0);
-        ImageView past = Ui.icon(this, R.drawable.ic_history, 22, 0xCCFFFFFF);
-        past.setScaleType(ImageView.ScaleType.CENTER);
-        past.setFocusable(true);
-        past.setOnClickListener(v -> {
-            secretHistory = true;
-            tabKeys.remove(2);
-            render();
-        });
-        head.addView(past, head.getChildCount() - 1, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
-        return page;
-    }
-
-    private View traces(List<com.mancat.app.History.Item> hist) {
-        java.util.Map<Integer, Object[]> seen = com.mancat.source.Finder.seen();
-        java.util.Map<Integer, Integer> read = App.prefs().readShows();
-        java.util.Set<Integer> ids = new java.util.HashSet<>(seen.keySet());
-        ids.addAll(read.keySet());
-        for (com.mancat.app.History.Item h : hist) ids.remove(h.show);
-        if (ids.isEmpty()) return null;
-        List<Integer> order = new ArrayList<>(ids);
-        order.sort((a, b) -> {
-            long x = seen.containsKey(a) ? (Long) seen.get(a)[0] : 0;
-            long y = seen.containsKey(b) ? (Long) seen.get(b)[0] : 0;
-            return Long.compare(y, x);
-        });
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        TextView h = Ui.text(this, 20, 700, Ui.WHITE);
-        h.setText(com.mancat.app.L.t("old scars"));
-        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
-        hl.topMargin = Ui.dp(this, 22);
-        box.addView(h, hl);
-        TextView note = Ui.text(this, 12, 400, Ui.DIM);
-        note.setText(com.mancat.app.L.t("Serial pages and sections marked read that you opened while History was closed. Time is when the series is first searched in sources."));
-        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
-        nl.topMargin = Ui.dp(this, 4);
-        nl.bottomMargin = Ui.dp(this, 8);
-        box.addView(note, nl);
-        int shown = 0;
-        for (int id : order) {
-            if (shown++ >= 150) break;
-            List<Show> known = current(null, java.util.Collections.singletonList(id));
-            String name = !known.isEmpty() ? known.get(0).title : seen.containsKey(id) ? (String) seen.get(id)[1] : "";
-            if (name == null || name.isEmpty()) name = "#" + id;
-            StringBuilder sub = new StringBuilder();
-            if (read.containsKey(id)) sub.append(com.mancat.app.L.f("%d chapter read", read.get(id)));
-            if (seen.containsKey(id) && (Long) seen.get(id)[0] > 0) {
-                if (sub.length() > 0) sub.append(" · ");
-                sub.append(when((Long) seen.get(id)[0]));
-            }
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-            row.setFocusable(true);
-            row.setOnFocusChangeListener((v, fo) -> v.setBackground(fo ? Ui.round(this, 0x33FFFFFF, 8) : null));
-            TextView t = Ui.line(this, 15, 500, Ui.WHITE);
-            t.setText(name);
-            row.addView(t);
-            if (sub.length() > 0) {
-                TextView w = Ui.line(this, 12, 400, Ui.DIM);
-                w.setText(sub.toString());
-                row.addView(w);
-            }
-            row.setOnClickListener(v -> SeriesActivity.open(this, id));
-            box.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        }
-        return box;
     }
 
     private View empty(String title, String text) {
@@ -1608,7 +1515,6 @@ public final class MainActivity extends Activity {
             cell.setOnClickListener(v -> {
                 if (index != tab && secretOpen) {
                     secretOpen = false;
-                    secretHistory = false;
                     tabKeys.remove(2);
                 }
                 tab = index;

@@ -241,5 +241,8 @@
  "Paste the repository link": "Pega el enlace del repositorio",
  "Add a repository link to find chapters": "Añade un enlace de repositorio para encontrar capítulos",
  "%d sources": "%d fuentes",
- "Couldn't load this repository": "No se pudo cargar este repositorio"
+ "Couldn't load this repository": "No se pudo cargar este repositorio",
+ "Copy log": "Copiar registro",
+ "Show raw": "Mostrar raw",
+ "No raw version of this chapter": "Este capítulo no tiene versión raw"
 }
