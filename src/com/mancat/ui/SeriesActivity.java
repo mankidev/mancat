@@ -1638,18 +1638,20 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         if (r != null) chapterItems.addAll(r.entries);
         if (newestFirst) java.util.Collections.reverse(chapterItems);
         chapterAdapter.notifyDataSetChanged();
-        boolean waiting = count == 0 && !done;
+        if (done || count > 0) retrying = false;
+        boolean waiting = count == 0 && !done && !retrying;
         chapterSkeleton.setVisibility(waiting ? View.VISIBLE : View.GONE);
         noteSkeleton.setVisibility(waiting ? View.VISIBLE : View.GONE);
         chapterNote.setVisibility(waiting ? View.GONE : View.VISIBLE);
         if (waiting) chapterSpin.setVisibility(View.GONE);
+        if (chapterSort != null) chapterSort.setVisibility(retrying ? View.GONE : View.VISIBLE);
         boolean retry = done && count == 0;
         if (chapterSort != null && retry != sortRetry) {
             sortRetry = retry;
             chapterSort.setImageResource(retry ? R.drawable.ic_rotate_cw : R.drawable.ic_arrow_up_down);
         }
         if (count == 0) {
-            chapterNote.setText(!done ? "" : r.blocked > 0 ? com.mancat.app.L.t("This series may be blocked in your country. Try again with a VPN.")
+            chapterNote.setText(!done ? (retrying ? com.mancat.app.L.t("Searching again") : "") : r.blocked > 0 ? com.mancat.app.L.t("This series may be blocked in your country. Try again with a VPN.")
                     : com.mancat.app.L.t("No chapters found for this series"));
             setBoxHeight(0);
             return;
@@ -1664,12 +1666,15 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         }
     }
 
+    private boolean retrying;
+
     private void retryChapters() {
         if (show == null) return;
         result = null;
         latest = null;
         lastSig = null;
         chapterPlaced = false;
+        retrying = true;
         fillChapters();
         Finder.again(show, this);
     }

@@ -244,5 +244,12 @@
  "Couldn't load this repository": "Não foi possível carregar este repositório",
  "Copy log": "Copiar log",
  "Show raw": "Mostrar raw",
- "No raw version of this chapter": "Este capítulo não tem versão raw"
+ "No raw version of this chapter": "Este capítulo não tem versão raw",
+ "Restore from backup file": "Restaurar de arquivo de backup",
+ "Couldn't restore the backup": "Não foi possível restaurar o backup",
+ "Backup restored, restarting": "Backup restaurado, reiniciando",
+ "Clear all data": "Apagar todos os dados",
+ "Library, history, settings and downloads are deleted": "Biblioteca, histórico, configurações e downloads são apagados",
+ "Tap again to delete everything": "Toque de novo para apagar tudo",
+ "Searching again": "Buscando novamente"
 }

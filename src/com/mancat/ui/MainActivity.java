@@ -137,6 +137,7 @@ public final class MainActivity extends Activity {
         }
         loadLocal();
         if (shows != null) render();
+        if (moreKey != null) loadMore();
     }
 
     private Intro intro;
@@ -321,8 +322,7 @@ public final class MainActivity extends Activity {
 
     private static List<Show> mix(List<Show> r, String key, java.util.Set<String> leads) {
         List<Show> out = new ArrayList<>(r);
-        long day = System.currentTimeMillis() / 86400000L;
-        java.util.Collections.shuffle(out, new java.util.Random(day * 31 + key.hashCode()));
+        java.util.Collections.shuffle(out, new java.util.Random(slot() * 31 + key.hashCode()));
         for (int i = 0; i < out.size(); i++) {
             String id = String.valueOf(out.get(i).id);
             if (leads.contains(id)) continue;
@@ -330,6 +330,21 @@ public final class MainActivity extends Activity {
             break;
         }
         for (int i = 0; i < Math.min(3, out.size()); i++) leads.add(String.valueOf(out.get(i).id));
+        return out;
+    }
+
+    private static long slot() {
+        return System.currentTimeMillis() / (3 * 3600000L);
+    }
+
+    private static List<Show> pool(String genre, String sort) throws Exception {
+        List<Show> out = new ArrayList<>(App.api().browse(1, "", genre, sort).shows);
+        try {
+            java.util.Set<Integer> have = new java.util.HashSet<>();
+            for (Show s : out) have.add(s.id);
+            for (Show s : App.api().browse(2, "", genre, sort).shows) if (have.add(s.id)) out.add(s);
+        } catch (Exception ignored) {
+        }
         return out;
     }
 
@@ -341,7 +356,7 @@ public final class MainActivity extends Activity {
         List<Integer> seeds = new ArrayList<>();
         for (com.mancat.app.History.Item h : com.mancat.app.History.all()) if (!seeds.contains(h.show) && seeds.size() < 10) seeds.add(h.show);
         for (int f : Library.followIds()) if (!seeds.contains(f) && seeds.size() < 15) seeds.add(f);
-        String k = seeds + "|" + App.prefs().mature();
+        String k = seeds + "|" + App.prefs().mature() + "|" + slot();
         if (k.equals(moreKey)) return;
         moreKey = k;
         int last = seeds.isEmpty() ? 0 : seeds.get(0);
@@ -408,9 +423,9 @@ public final class MainActivity extends Activity {
                 }
             }
             try {
-                List<Show> r = fresh(visible(App.api().browse(1, "", "", "mdnew").shows), seeds);
+                List<Show> r = fresh(visible(pool("", "mdnew")), seeds);
                 if (!r.isEmpty()) {
-                    rows.add(new Object[]{com.mancat.app.L.t("Fresh finds"), head(r, 20), true});
+                    rows.add(new Object[]{com.mancat.app.L.t("Fresh finds"), head(mix(r, "mdnew", leads), 20), true});
                     pushMore(rows);
                 }
             } catch (Exception e) {
@@ -419,7 +434,7 @@ public final class MainActivity extends Activity {
             for (String g : CATEGORIES) {
                 if (top.subList(0, Math.min(3, top.size())).contains(g) && count.get(g) >= 2) continue;
                 try {
-                    List<Show> r = fresh(visible(App.api().browse(1, "", g, "").shows), seeds);
+                    List<Show> r = fresh(visible(pool(g, "")), seeds);
                     rows.add(new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20), true});
                     pushMore(rows);
                 } catch (Exception e) {
@@ -738,10 +753,10 @@ public final class MainActivity extends Activity {
             }
             List<Show> suggested = visible(recs);
             List<Show> tiles = new ArrayList<>();
-            for (Show s : visible(hiddenShows)) if (s.logo != null && tiles.size() < 12) tiles.add(s);
-            if (tiles.isEmpty()) for (Show s : shows) if (s.logo != null && s.hero != null && tiles.size() < 12) tiles.add(s);
-            for (Show s : shows) if (s.logo != null && s.hero != null && !tiles.contains(s) && tiles.size() < 12) tiles.add(s);
-            for (Show s : visible(recs)) if (s.logo != null && s.hero != null && !tiles.contains(s) && tiles.size() < 12) tiles.add(s);
+            java.util.Set<Integer> tileIds = new java.util.HashSet<>();
+            for (Show s : visible(hiddenShows)) if (s.logo != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : shows) if (s.logo != null && s.hero != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : visible(recs)) if (s.logo != null && s.hero != null && tiles.size() < 12 && tileIds.add(s.id)) tiles.add(s);
             List<Show> cards = new ArrayList<>();
             for (Show s : followed.isEmpty() ? shows : followed) if (s.latest != null) cards.add(s);
             cards = head(cards, 16);

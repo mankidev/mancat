@@ -244,5 +244,12 @@
  "Couldn't load this repository": "Repositori ini tidak bisa dimuat",
  "Copy log": "Salin log",
  "Show raw": "Tampilkan raw",
- "No raw version of this chapter": "Bab ini tidak punya versi raw"
+ "No raw version of this chapter": "Bab ini tidak punya versi raw",
+ "Restore from backup file": "Pulihkan dari file cadangan",
+ "Couldn't restore the backup": "Cadangan tidak dapat dipulihkan",
+ "Backup restored, restarting": "Cadangan dipulihkan, memulai ulang",
+ "Clear all data": "Hapus semua data",
+ "Library, history, settings and downloads are deleted": "Pustaka, riwayat, pengaturan, dan unduhan akan dihapus",
+ "Tap again to delete everything": "Ketuk lagi untuk menghapus semuanya",
+ "Searching again": "Mencari lagi"
 }

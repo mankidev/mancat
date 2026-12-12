@@ -244,5 +244,12 @@
  "Couldn't load this repository": "Dieses Repository konnte nicht geladen werden",
  "Copy log": "Protokoll kopieren",
  "Show raw": "Rohfassung zeigen",
- "No raw version of this chapter": "Keine Rohfassung für dieses Kapitel"
+ "No raw version of this chapter": "Keine Rohfassung für dieses Kapitel",
+ "Restore from backup file": "Aus Sicherungsdatei wiederherstellen",
+ "Couldn't restore the backup": "Sicherung konnte nicht wiederhergestellt werden",
+ "Backup restored, restarting": "Sicherung wiederhergestellt, Neustart",
+ "Clear all data": "Alle Daten löschen",
+ "Library, history, settings and downloads are deleted": "Bibliothek, Verlauf, Einstellungen und Downloads werden gelöscht",
+ "Tap again to delete everything": "Zum Löschen aller Daten erneut tippen",
+ "Searching again": "Erneute Suche"
 }

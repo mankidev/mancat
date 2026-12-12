@@ -241,5 +241,12 @@
  "Couldn't load this repository": "Bu depo yüklenemedi",
  "Copy log": "Kaydı kopyala",
  "Show raw": "Ham halini göster",
- "No raw version of this chapter": "Bu bölümün ham hali yok"
+ "No raw version of this chapter": "Bu bölümün ham hali yok",
+ "Restore from backup file": "Yedek dosyasından geri yükle",
+ "Couldn't restore the backup": "Yedek geri yüklenemedi",
+ "Backup restored, restarting": "Yedek geri yüklendi, yeniden başlatılıyor",
+ "Clear all data": "Tüm verileri temizle",
+ "Library, history, settings and downloads are deleted": "Kütüphane, geçmiş, ayarlar ve indirilenler silinir",
+ "Tap again to delete everything": "Her şeyi silmek için tekrar dokun",
+ "Searching again": "Yeniden aranıyor"
 }

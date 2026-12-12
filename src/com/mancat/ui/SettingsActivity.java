@@ -96,21 +96,120 @@ public final class SettingsActivity extends Activity {
                     App.prefs().setDev(on);
                     com.mancat.app.AppLog.printer(on);
                     if (logRow != null) list.removeView(logRow);
+                    if (restoreRow != null) list.removeView(restoreRow);
                     logRow = null;
+                    restoreRow = null;
                     if (on) {
                         logRow = saveLogRow();
+                        restoreRow = restoreRow();
                         list.addView(logRow, list.indexOfChild(devRow) + 1);
+                        list.addView(restoreRow, list.indexOfChild(logRow) + 1);
                     }
                 });
         devRow = dev;
         list.addView(dev);
         logRow = App.prefs().dev() ? saveLogRow() : null;
         if (logRow != null) list.addView(logRow);
+        restoreRow = App.prefs().dev() ? restoreRow() : null;
+        if (restoreRow != null) list.addView(restoreRow);
         list.addView(cacheRow());
+        list.addView(wipeRow());
     }
 
     private View devRow;
     private View logRow;
+    private View restoreRow;
+    private static final int PICK_BACKUP = 41;
+
+    private View restoreRow() {
+        TextView t = Ui.text(this, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Restore from backup file"));
+        t.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 16));
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            try {
+                startActivityForResult(pick, PICK_BACKUP);
+            } catch (Exception e) {
+                android.widget.Toast.makeText(this, com.mancat.app.L.t("Couldn't restore the backup"), android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        return t;
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != PICK_BACKUP || result != RESULT_OK || data == null || data.getData() == null) return;
+        try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+            com.grack.nanojson.JsonObject root = com.grack.nanojson.JsonParser.object().from(in);
+            for (String file : root.keySet()) {
+                com.grack.nanojson.JsonObject vals = root.getObject(file);
+                android.content.SharedPreferences.Editor e = getSharedPreferences(file, MODE_PRIVATE).edit();
+                for (String key : vals.keySet()) {
+                    com.grack.nanojson.JsonArray tv = vals.getArray(key);
+                    String type = tv.getString(0);
+                    if ("s".equals(type)) e.putString(key, tv.getString(1));
+                    else if ("i".equals(type)) e.putInt(key, tv.getInt(1));
+                    else if ("l".equals(type)) e.putLong(key, tv.getLong(1));
+                    else if ("b".equals(type)) e.putBoolean(key, tv.getBoolean(1));
+                    else if ("set".equals(type)) {
+                        java.util.Set<String> set = new java.util.HashSet<>();
+                        com.grack.nanojson.JsonArray items = tv.getArray(1);
+                        for (int i = 0; i < items.size(); i++) set.add(items.getString(i));
+                        e.putStringSet(key, set);
+                    }
+                }
+                e.commit();
+            }
+            android.widget.Toast.makeText(this, com.mancat.app.L.t("Backup restored, restarting"), android.widget.Toast.LENGTH_SHORT).show();
+            restart();
+        } catch (Exception e) {
+            android.widget.Toast.makeText(this, com.mancat.app.L.t("Couldn't restore the backup"), android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void restart() {
+        Intent home = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (home != null) {
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, home, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_CANCEL_CURRENT);
+            ((android.app.AlarmManager) getSystemService(ALARM_SERVICE)).set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 400, pi);
+        }
+        finishAffinity();
+        System.exit(0);
+    }
+
+    private View wipeRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        TextView t = Ui.text(this, 15, 600, 0xFFFF5A5F);
+        t.setText(com.mancat.app.L.t("Clear all data"));
+        row.addView(t);
+        TextView sub = Ui.text(this, 13, 400, Ui.DIM);
+        sub.setText(com.mancat.app.L.t("Library, history, settings and downloads are deleted"));
+        row.addView(sub);
+        long[] armed = {0};
+        row.setOnClickListener(v -> {
+            long now = System.currentTimeMillis();
+            if (now - armed[0] > 4000) {
+                armed[0] = now;
+                t.setText(com.mancat.app.L.t("Tap again to delete everything"));
+                row.postDelayed(() -> {
+                    if (System.currentTimeMillis() - armed[0] >= 4000) t.setText(com.mancat.app.L.t("Clear all data"));
+                }, 4100);
+                return;
+            }
+            ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).clearApplicationUserData();
+        });
+        return row;
+    }
 
     private View saveLogRow() {
         TextView t = Ui.text(this, 15, 500, Ui.WHITE);

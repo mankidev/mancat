@@ -244,5 +244,12 @@
  "Couldn't load this repository": "Không tải được kho này",
  "Copy log": "Sao chép nhật ký",
  "Show raw": "Hiện bản raw",
- "No raw version of this chapter": "Chương này không có bản raw"
+ "No raw version of this chapter": "Chương này không có bản raw",
+ "Restore from backup file": "Khôi phục từ tệp sao lưu",
+ "Couldn't restore the backup": "Không thể khôi phục bản sao lưu",
+ "Backup restored, restarting": "Đã khôi phục, đang khởi động lại",
+ "Clear all data": "Xóa toàn bộ dữ liệu",
+ "Library, history, settings and downloads are deleted": "Thư viện, lịch sử, cài đặt và bản tải xuống sẽ bị xóa",
+ "Tap again to delete everything": "Chạm lần nữa để xóa tất cả",
+ "Searching again": "Đang tìm lại"
 }
