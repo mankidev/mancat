@@ -348,14 +348,7 @@ public final class MainActivity extends Activity {
     }
 
     private static List<Show> pool(String genre, String sort) throws Exception {
-        List<Show> out = new ArrayList<>(App.api().browse(1, "", genre, sort).shows);
-        try {
-            java.util.Set<Integer> have = new java.util.HashSet<>();
-            for (Show s : out) have.add(s.id);
-            for (Show s : App.api().browse(2, "", genre, sort).shows) if (have.add(s.id)) out.add(s);
-        } catch (Exception ignored) {
-        }
-        return out;
+        return App.api().browse(1, "", genre, sort).shows;
     }
 
     private static final String[][] GENERAL = {{"Trending this week", "", ""}, {"New releases", "", "new"}, {"Popular manhwa", "Manhwa", "popular"}, {"Popular manga", "Manga", "popular"}};
@@ -601,6 +594,7 @@ public final class MainActivity extends Activity {
     private final java.util.Map<Integer, String> tabKeys = new java.util.HashMap<>();
 
     private void render() {
+        com.mancat.local.Catalog.homeFirst = tab == 0;
         String key = tab + "|" + com.mancat.app.Prefs.coverVersion() + "|" + App.prefs().mature() + (tab == 1 ? "" : "|" + ids(shows));
         String soft = Library.version() + "|" + ids(watching) + "|" + ids(recs) + "|" + com.mancat.app.History.version() + "|" + ids(liked) + "|" + ids(hidden) + "|" + ids(hiddenAlike) + "|" + secretOpen;
         if (tab != 0 && tab != 1 || tv && tab != 1) key += "|" + soft;

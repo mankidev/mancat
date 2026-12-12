@@ -658,6 +658,8 @@ public final class Catalog {
         }
     }
 
+    public static volatile boolean homeFirst = true;
+
     public void warmBrowse(List<String[]> asks) {
         List<String[]> need = new ArrayList<>();
         List<String> keys = new ArrayList<>();
@@ -695,8 +697,9 @@ public final class Catalog {
         for (int from = 0; from < need.size(); from += 5) {
             int to = Math.min(need.size(), from + 5);
             JsonObject res = null;
+            List<String[]> part = need.subList(from, to);
             try {
-                res = AniList.browseMany(need.subList(from, to));
+                res = homeFirst ? urgently(() -> AniList.browseMany(part)) : AniList.browseMany(part);
             } catch (Exception ignored) {
             }
             for (int i = from; i < to; i++) {

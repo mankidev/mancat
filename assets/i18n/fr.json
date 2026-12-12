@@ -250,6 +250,8 @@
  "Backup restored, restarting": "Sauvegarde restaurée, redémarrage",
  "Clear all data": "Effacer toutes les données",
  "Library, history, settings and downloads are deleted": "La bibliothèque, l'historique, les réglages et les téléchargements sont supprimés",
- "Tap again to delete everything": "Touchez à nouveau pour tout supprimer",
- "Searching again": "Nouvelle recherche"
+ "Searching again": "Nouvelle recherche",
+ "Clear all data?": "Effacer toutes les données ?",
+ "Library, history, settings and downloads are deleted. This can't be undone.": "La bibliothèque, l'historique, les réglages et les téléchargements sont supprimés. Action irréversible.",
+ "Delete everything": "Tout supprimer"
 }

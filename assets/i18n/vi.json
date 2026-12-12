@@ -250,6 +250,8 @@
  "Backup restored, restarting": "Đã khôi phục, đang khởi động lại",
  "Clear all data": "Xóa toàn bộ dữ liệu",
  "Library, history, settings and downloads are deleted": "Thư viện, lịch sử, cài đặt và bản tải xuống sẽ bị xóa",
- "Tap again to delete everything": "Chạm lần nữa để xóa tất cả",
- "Searching again": "Đang tìm lại"
+ "Searching again": "Đang tìm lại",
+ "Clear all data?": "Xóa toàn bộ dữ liệu?",
+ "Library, history, settings and downloads are deleted. This can't be undone.": "Thư viện, lịch sử, cài đặt và bản tải xuống sẽ bị xóa. Không thể hoàn tác.",
+ "Delete everything": "Xóa tất cả"
 }

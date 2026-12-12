@@ -247,6 +247,8 @@
  "Backup restored, restarting": "Yedek geri yüklendi, yeniden başlatılıyor",
  "Clear all data": "Tüm verileri temizle",
  "Library, history, settings and downloads are deleted": "Kütüphane, geçmiş, ayarlar ve indirilenler silinir",
- "Tap again to delete everything": "Her şeyi silmek için tekrar dokun",
- "Searching again": "Yeniden aranıyor"
+ "Searching again": "Yeniden aranıyor",
+ "Clear all data?": "Tüm veriler silinsin mi?",
+ "Library, history, settings and downloads are deleted. This can't be undone.": "Kütüphane, geçmiş, ayarlar ve indirilenler silinir. Bu geri alınamaz.",
+ "Delete everything": "Hepsini sil"
 }

@@ -250,6 +250,8 @@
  "Backup restored, restarting": "Cadangan dipulihkan, memulai ulang",
  "Clear all data": "Hapus semua data",
  "Library, history, settings and downloads are deleted": "Pustaka, riwayat, pengaturan, dan unduhan akan dihapus",
- "Tap again to delete everything": "Ketuk lagi untuk menghapus semuanya",
- "Searching again": "Mencari lagi"
+ "Searching again": "Mencari lagi",
+ "Clear all data?": "Hapus semua data?",
+ "Library, history, settings and downloads are deleted. This can't be undone.": "Pustaka, riwayat, pengaturan, dan unduhan akan dihapus. Tindakan ini tidak dapat dibatalkan.",
+ "Delete everything": "Hapus semua"
 }

@@ -195,18 +195,16 @@ public final class SettingsActivity extends Activity {
         TextView sub = Ui.text(this, 13, 400, Ui.DIM);
         sub.setText(com.mancat.app.L.t("Library, history, settings and downloads are deleted"));
         row.addView(sub);
-        long[] armed = {0};
         row.setOnClickListener(v -> {
-            long now = System.currentTimeMillis();
-            if (now - armed[0] > 4000) {
-                armed[0] = now;
-                t.setText(com.mancat.app.L.t("Tap again to delete everything"));
-                row.postDelayed(() -> {
-                    if (System.currentTimeMillis() - armed[0] >= 4000) t.setText(com.mancat.app.L.t("Clear all data"));
-                }, 4100);
-                return;
-            }
-            ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).clearApplicationUserData();
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(com.mancat.app.L.t("Clear all data?"))
+                    .setMessage(com.mancat.app.L.t("Library, history, settings and downloads are deleted. This can't be undone."))
+                    .setNegativeButton(com.mancat.app.L.t("Cancel"), null)
+                    .setPositiveButton(com.mancat.app.L.t("Delete everything"), (dlg, which) ->
+                            ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).clearApplicationUserData())
+                    .create();
+            d.setOnShowListener(x -> d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(0xFFFF5A5F));
+            d.show();
         });
         return row;
     }
