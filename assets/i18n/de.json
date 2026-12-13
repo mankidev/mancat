@@ -253,5 +253,9 @@
  "Searching again": "Erneute Suche",
  "Clear all data?": "Alle Daten löschen?",
  "Library, history, settings and downloads are deleted. This can't be undone.": "Bibliothek, Verlauf, Einstellungen und Downloads werden gelöscht. Das lässt sich nicht rückgängig machen.",
- "Delete everything": "Alles löschen"
+ "Delete everything": "Alles löschen",
+ "Gemini API key": "Gemini-API-Schlüssel",
+ "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Optional. Lässt Seitenübersetzungen natürlicher klingen. Kostenlosen Schlüssel gibt es auf aistudio.google.com/apikey",
+ "Source repositories": "Quell-Repositorys",
+ "Remove": "Entfernen"
 }

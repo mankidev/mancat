@@ -253,5 +253,9 @@
  "Searching again": "Đang tìm lại",
  "Clear all data?": "Xóa toàn bộ dữ liệu?",
  "Library, history, settings and downloads are deleted. This can't be undone.": "Thư viện, lịch sử, cài đặt và bản tải xuống sẽ bị xóa. Không thể hoàn tác.",
- "Delete everything": "Xóa tất cả"
+ "Delete everything": "Xóa tất cả",
+ "Gemini API key": "Khóa API Gemini",
+ "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Không bắt buộc. Giúp bản dịch trang tự nhiên hơn. Lấy khóa miễn phí tại aistudio.google.com/apikey",
+ "Source repositories": "Kho nguồn",
+ "Remove": "Gỡ"
 }

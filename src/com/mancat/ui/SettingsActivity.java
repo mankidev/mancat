@@ -79,6 +79,7 @@ public final class SettingsActivity extends Activity {
         list.removeAllViews();
         list.addView(language());
         list.addView(repoRow());
+        list.addView(geminiRow());
         list.addView(row(com.mancat.app.L.t("History"),
                 () -> App.prefs().history(), on -> {
                     App.prefs().setHistory(on);
@@ -296,12 +297,51 @@ public final class SettingsActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
         TextView t = Ui.text(a, 15, 500, Ui.WHITE);
-        t.setText(com.mancat.app.L.t("Source repository"));
+        t.setText(com.mancat.app.L.t("Source repositories"));
         box.addView(t);
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, -2);
+        ll.topMargin = Ui.dp(a, 6);
+        box.addView(list, ll);
         TextView state = Ui.text(a, 13, 400, 0x99FFFFFF);
-        String saved = App.prefs().sourceRepo();
-        state.setText(saved.isEmpty() ? com.mancat.app.L.t("Add a repository link to find chapters")
-                : com.mancat.app.L.f("%d sources", com.mancat.app.Sources.count()));
+        Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            list.removeAllViews();
+            java.util.List<String> repos = com.mancat.app.Sources.repos();
+            state.setText(repos.isEmpty() ? com.mancat.app.L.t("Add a repository link to find chapters")
+                    : com.mancat.app.L.f("%d sources", com.mancat.app.Sources.count()));
+            for (String r : repos) {
+                LinearLayout row = new LinearLayout(a);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 4));
+                LinearLayout words = new LinearLayout(a);
+                words.setOrientation(LinearLayout.VERTICAL);
+                TextView name = Ui.text(a, 14, 400, Ui.WHITE);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                name.setText(r.replaceFirst("^https?://", ""));
+                words.addView(name);
+                int n = com.mancat.app.Sources.repoCount(r);
+                if (n >= 0) {
+                    TextView c = Ui.text(a, 12, 400, 0x99FFFFFF);
+                    c.setText(com.mancat.app.L.f("%d sources", n));
+                    words.addView(c);
+                }
+                row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView x = Ui.text(a, 20, 400, 0x99FFFFFF);
+                x.setText("\u00D7");
+                x.setGravity(android.view.Gravity.CENTER);
+                x.setContentDescription(com.mancat.app.L.t("Remove"));
+                x.setOnClickListener(v -> {
+                    x.setEnabled(false);
+                    com.mancat.app.Sources.removeRepo(r, k -> fill[0].run());
+                });
+                row.addView(x, new LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 44)));
+                list.addView(row);
+            }
+        };
+        fill[0].run();
         android.widget.EditText field = new android.widget.EditText(a);
         field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -309,17 +349,22 @@ public final class SettingsActivity extends Activity {
         field.setHintTextColor(0x66FFFFFF);
         field.setTextSize(14);
         field.setHint(com.mancat.app.L.t("Paste the repository link"));
-        field.setText(saved);
         field.setBackground(Ui.round(a, 0x1AFFFFFF, 8));
         field.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         Runnable apply = () -> {
             String v = field.getText().toString().trim();
-            if (v.equals(App.prefs().sourceRepo()) && !v.isEmpty() && com.mancat.app.Sources.count() > 0) return;
-            state.setText(v.isEmpty() ? com.mancat.app.L.t("Add a repository link to find chapters") : com.mancat.app.L.t("Loading"));
-            com.mancat.app.Sources.setRepo(v, n -> {
-                if (v.isEmpty()) return;
-                state.setText(n > 0 ? com.mancat.app.L.f("%d sources", n) : com.mancat.app.L.t("Couldn't load this repository"));
+            if (v.isEmpty()) return;
+            state.setText(com.mancat.app.L.t("Loading"));
+            field.setEnabled(false);
+            com.mancat.app.Sources.addRepo(v, n -> {
+                field.setEnabled(true);
+                if (n < 0) {
+                    state.setText(com.mancat.app.L.t("Couldn't load this repository"));
+                    return;
+                }
+                field.setText("");
+                fill[0].run();
             });
         };
         field.setOnEditorActionListener((v, id, e) -> {
@@ -328,15 +373,22 @@ public final class SettingsActivity extends Activity {
             ((android.view.inputmethod.InputMethodManager) a.getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(field.getWindowToken(), 0);
             return true;
         });
-        field.setOnFocusChangeListener((v, has) -> {
-            if (!has) apply.run();
-        });
         LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, -2);
         fl.topMargin = Ui.dp(a, 10);
         box.addView(field, fl);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
         sl.topMargin = Ui.dp(a, 8);
         box.addView(state, sl);
+        return box;
+    }
+
+    private View geminiRow() {
+        LinearLayout box = (LinearLayout) keyField(com.mancat.app.L.t("Gemini API key"), App.prefs().geminiKey(), v -> App.prefs().setGeminiKey(v));
+        TextView note = Ui.text(this, 13, 400, 0x99FFFFFF);
+        note.setText(com.mancat.app.L.t("Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey"));
+        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
+        nl.topMargin = Ui.dp(this, 8);
+        box.addView(note, nl);
         return box;
     }
 

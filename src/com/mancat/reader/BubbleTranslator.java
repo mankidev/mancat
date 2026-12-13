@@ -64,10 +64,74 @@ public final class BubbleTranslator {
         public float[] quad;
         public String font = "";
         public String lang = "";
+        public String engine = "";
 
         Spot(Rect box, String source) {
             this.box = box;
             this.source = source;
+        }
+
+        Spot copy() {
+            Spot s = new Spot(new Rect(box), source);
+            for (Rect r : parts) s.parts.add(new Rect(r));
+            s.partTexts.addAll(partTexts);
+            s.whole = whole;
+            s.quad = quad == null ? null : quad.clone();
+            s.font = font;
+            return s;
+        }
+    }
+
+    private static final ThreadLocal<String> PAGE_URL = new ThreadLocal<>();
+    private static final java.util.Map<String, List<Spot>> PRESCAN = new java.util.LinkedHashMap<String, List<Spot>>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, List<Spot>> e) {
+            return size() > 160;
+        }
+    };
+    private static final java.util.Map<String, java.io.File> FILES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static List<Spot> prescanned(String url) {
+        synchronized (PRESCAN) {
+            List<Spot> got = PRESCAN.get(url);
+            if (got == null) return null;
+            List<Spot> out = new ArrayList<>();
+            for (Spot s : got) out.add(s.copy());
+            return out;
+        }
+    }
+
+    private static void keepScan(String url, List<Spot> spots) {
+        if (url == null || !Gemini.enabled()) return;
+        List<Spot> c = new ArrayList<>();
+        for (Spot s : spots) c.add(s.copy());
+        synchronized (PRESCAN) {
+            PRESCAN.put(url, c);
+        }
+    }
+
+    public static void forget(String url) {
+        java.io.File f = url == null ? null : FILES.get(url);
+        if (f == null) return;
+        f.delete();
+        new java.io.File(f.getPath() + ".log").delete();
+    }
+
+    public static void preread(String url, Tiles t, String from, List<String> names, String country) throws IOException {
+        if (url == null || t == null || !Gemini.enabled() || Gemini.known(url)) return;
+        boolean rtl = "JP".equals(country);
+        Trace.Book book = Trace.open(url);
+        Trace.Book was = Trace.current();
+        Trace.attach(book);
+        try {
+            List<Spot> spots = prescanned(url);
+            if (spots == null) {
+                Trace.log("PRESCAN (for Gemini) %s", url);
+                spots = ocr(url, t, from, names, rtl);
+            }
+            Gemini.offer(url, chain(spots, from).src);
+        } finally {
+            Trace.attach(was);
         }
     }
 
@@ -215,9 +279,10 @@ public final class BubbleTranslator {
             Trace.log("SAYFA %s", url);
             Trace.log("girdi: %dx%d px, %d parça, hedef=%s, kaynak dil=%s, ülke=%s, stil=%s, rtl=%s, arka plan=%s",
                     t.width, t.height, t.parts.size(), lang, from, country, style.id, rtl, Boolean.TRUE.equals(BACKGROUND.get()));
-            Trace.log("motor: Google, isim=%d, karakter adı koruması=%s",
+            Trace.log("engine: " + (Gemini.enabled() ? "Gemini+Google" : "Google") + ", names=%d, character name guard=%s",
                     names == null ? 0 : names.size(), guard == null || guard.isEmpty() ? "yok" : "var");
             java.io.File f = url == null ? null : file(url, lang, style, from);
+            if (f != null) FILES.put(url, f);
             List<Spot> raw = f == null ? null : load(f);
             if (raw != null) {
                 Trace.log("ÖNBELLEK: diskten yüklendi (%s), %d baloncuk, yaş %d dk%s", f.getName(), raw.size(),
@@ -227,6 +292,7 @@ public final class BubbleTranslator {
                 Trace.log("önbellek: yok, sıfırdan çevriliyor");
                 List<Object[]> log = new ArrayList<>();
                 PREPPED.set(log);
+                PAGE_URL.set(url);
                 try {
                     raw = fresh(t, style, lang, from, names, rtl, before, guard);
                 } catch (IOException | RuntimeException e) {
@@ -234,6 +300,7 @@ public final class BubbleTranslator {
                     throw e;
                 } finally {
                     PREPPED.remove();
+                    PAGE_URL.remove();
                 }
                 try {
                     keepSheet(url, log);
@@ -298,6 +365,7 @@ public final class BubbleTranslator {
                 JsonArray qa = o.getArray("quad");
                 if (qa != null && qa.size() == 8) { s.quad = new float[8]; for (int qi = 0; qi < 8; qi++) s.quad[qi] = (float) qa.getDouble(qi); }
                 s.font = o.getString("font", "");
+                s.engine = o.getString("engine", "");
                 JsonArray parts = o.getArray("parts");
                 JsonArray texts = o.getArray("partTexts");
                 if (parts != null) for (int k = 0; k < parts.size(); k++) s.parts.add(rect(parts.getArray(k)));
@@ -322,6 +390,7 @@ public final class BubbleTranslator {
                 o.put("whole", s.whole);
                 if (s.quad != null) { JsonArray qa = new JsonArray(); for (float v : s.quad) qa.add((double) v); o.put("quad", qa); }
                 o.put("font", s.font);
+                o.put("engine", s.engine);
                 JsonArray parts = new JsonArray();
                 for (Rect r : s.parts) parts.add(rect(r));
                 JsonArray texts = new JsonArray();
@@ -357,6 +426,18 @@ public final class BubbleTranslator {
     }
 
     private static List<Spot> fresh(Tiles t, Style style, String lang, String from, List<String> names, boolean rtl, List<String> before, NameGuard guard) throws IOException {
+        List<Spot> spots = ocr(PAGE_URL.get(), t, from, names, rtl);
+        if (spots.isEmpty()) return spots;
+        google(spots, lang, from, guard);
+        return finish(spots, lang);
+    }
+
+    private static List<Spot> ocr(String url, Tiles t, String from, List<String> names, boolean rtl) throws IOException {
+        List<Spot> pre = url == null ? null : prescanned(url);
+        if (pre != null) {
+            Trace.log("OCR: taken from prescan, %d bubbles", pre.size());
+            return pre;
+        }
         Bitmap[] soft = new Bitmap[t.parts.size()];
         for (int i = 0; i < soft.length; i++) soft[i] = t.soft(i);
         java.util.concurrent.Callable<List<Spot>> read = () -> {
@@ -399,12 +480,9 @@ public final class BubbleTranslator {
                 spots.remove(s);
             }
         }
-        if (spots.isEmpty()) {
-            Trace.log("OCR hiç yazı bulmadı");
-            return spots;
-        }
-        google(spots, lang, from, guard);
-        return finish(spots, lang);
+        if (spots.isEmpty()) Trace.log("OCR found no text");
+        keepScan(url, spots);
+        return spots;
     }
 
     private static final java.util.Map<String, Bitmap> SHEETS = new java.util.LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
@@ -557,8 +635,15 @@ public final class BubbleTranslator {
         return pick;
     }
 
-    private static void google(List<Spot> spots, String lang, String from, NameGuard guard) throws IOException {
-        List<List<Spot>> chains = new ArrayList<>();
+    static final class Chains {
+        final List<List<Spot>> chains = new ArrayList<>();
+        final List<String> src = new ArrayList<>();
+        final List<boolean[]> dots = new ArrayList<>();
+    }
+
+    static Chains chain(List<Spot> spots, String from) {
+        Chains out = new Chains();
+        List<List<Spot>> chains = out.chains;
         for (Spot s : spots) {
             List<Spot> last = chains.isEmpty() ? null : chains.get(chains.size() - 1);
             List<Spot> near = trailing(chains, s);
@@ -570,8 +655,8 @@ public final class BubbleTranslator {
                 chains.add(c);
             }
         }
-        List<String> src = new ArrayList<>();
-        List<boolean[]> dots = new ArrayList<>();
+        List<String> src = out.src;
+        List<boolean[]> dots = out.dots;
         for (List<Spot> c : chains) {
             StringBuilder b = new StringBuilder();
             boolean[] joinDots = new boolean[c.size()];
@@ -589,16 +674,57 @@ public final class BubbleTranslator {
             src.add(b.toString());
             dots.add(joinDots);
         }
+        return out;
+    }
+
+    private static void google(List<Spot> spots, String lang, String from, NameGuard guard) throws IOException {
+        Chains made = chain(spots, from);
+        List<List<Spot>> chains = made.chains;
+        List<String> src = made.src;
+        List<boolean[]> dots = made.dots;
         List<String> detected = new ArrayList<>();
         Trace.log("metin çevirisi: %d baloncuk -> %d zincir (bitişik cümleler birleşir)", spots.size(), chains.size());
         long t0 = System.currentTimeMillis();
-        List<String> out;
-        try {
-            out = translateAll(src, lang, from, detected, guard);
-        } catch (IOException e) {
-            Trace.log("metin çevirisi BAŞARISIZ (%d ms): %s", System.currentTimeMillis() - t0, Trace.err(e));
-            throw e;
+        List<String> out = null;
+        String url = PAGE_URL.get();
+        String engine = "google";
+        if (url != null && Gemini.enabled()) {
+            out = Gemini.take(url, src);
+            if (out == null && !Gemini.early(url)) {
+                out = Gemini.await(url, src, 10000);
+                if (out == null && Gemini.known(url)) Trace.log("  Gemini did not arrive within 10 s, using Google");
+            }
+            if (out != null) {
+                engine = "gemini";
+                Trace.log("  translator: Gemini (%s)", Gemini.MODEL);
+                List<Integer> gaps = new ArrayList<>();
+                List<String> ask = new ArrayList<>();
+                for (int k = 0; k < out.size(); k++) if (out.get(k) == null) {
+                    gaps.add(k);
+                    ask.add(src.get(k));
+                }
+                if (!gaps.isEmpty()) {
+                    Trace.log("  asking Google for %d lines missing from Gemini", gaps.size());
+                    List<String> got;
+                    try {
+                        got = translateAll(ask, lang, from, new ArrayList<>(), guard);
+                    } catch (IOException e) {
+                        got = new ArrayList<>();
+                    }
+                    for (int k = 0; k < gaps.size(); k++) out.set(gaps.get(k), k < got.size() ? got.get(k) : "");
+                }
+            }
         }
+        if (out == null) {
+            try {
+                out = translateAll(src, lang, from, detected, guard);
+            } catch (IOException e) {
+                Trace.log("text translation FAILED (%d ms): %s", System.currentTimeMillis() - t0, Trace.err(e));
+                throw e;
+            }
+            if (url != null && Gemini.enabled()) Gemini.offer(url, src);
+        }
+        for (Spot sp : spots) sp.engine = engine;
         Trace.log("metin çevirisi geldi: %d ms", System.currentTimeMillis() - t0);
         String use = from;
         if (from != null && !from.isEmpty()) {
@@ -1181,8 +1307,11 @@ public final class BubbleTranslator {
         return s.trim();
     }
 
+    private static final java.util.regex.Pattern TWO_DOTS = java.util.regex.Pattern.compile("(?<=[\\p{L}\\p{N}!?,])\\s?(?<![.…])\\.\\.(?![.…])|(?<=\\s)(?<![.…])\\.\\.(?![.…])");
+
     static String tidy(String text, String from) {
         if (from != null && from.startsWith("ja")) return japanese(text);
+        text = TWO_DOTS.matcher(text).replaceAll("...");
         if (from == null || !(from.startsWith("el") || from.startsWith("ru") || from.startsWith("uk") || from.startsWith("bg") || from.startsWith("sr"))) text = latin(text);
         text = HONORIFIC.matcher(text).replaceAll("$1-$2");
         StringBuilder b = new StringBuilder();

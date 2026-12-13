@@ -253,5 +253,9 @@
  "Searching again": "Mencari lagi",
  "Clear all data?": "Hapus semua data?",
  "Library, history, settings and downloads are deleted. This can't be undone.": "Pustaka, riwayat, pengaturan, dan unduhan akan dihapus. Tindakan ini tidak dapat dibatalkan.",
- "Delete everything": "Hapus semua"
+ "Delete everything": "Hapus semua",
+ "Gemini API key": "Kunci API Gemini",
+ "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Opsional. Membuat terjemahan halaman terdengar lebih alami. Dapatkan kunci gratis di aistudio.google.com/apikey",
+ "Source repositories": "Repositori sumber",
+ "Remove": "Hapus"
 }

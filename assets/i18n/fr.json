@@ -253,5 +253,9 @@
  "Searching again": "Nouvelle recherche",
  "Clear all data?": "Effacer toutes les données ?",
  "Library, history, settings and downloads are deleted. This can't be undone.": "La bibliothèque, l'historique, les réglages et les téléchargements sont supprimés. Action irréversible.",
- "Delete everything": "Tout supprimer"
+ "Delete everything": "Tout supprimer",
+ "Gemini API key": "Clé API Gemini",
+ "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Facultatif. Rend les traductions de page plus naturelles. Clé gratuite sur aistudio.google.com/apikey",
+ "Source repositories": "Dépôts de sources",
+ "Remove": "Retirer"
 }

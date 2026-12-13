@@ -32,12 +32,37 @@ public final class Finder {
     private static final long MATCH_TTL = 3L * 86400 * 1000;
     private static final long KEEP_TTL = 30L * 86400 * 1000;
     private static final long CHAPTER_TTL = 20L * 60 * 1000;
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(6, r -> {
+    private static final ExecutorService POOL = new java.util.concurrent.ThreadPoolExecutor(6, 6, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+            new java.util.concurrent.PriorityBlockingQueue<>(), r -> {
         Thread t = new Thread(r, "finder");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
+    private static final java.util.concurrent.atomic.AtomicLong RANK = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong ORDER = new java.util.concurrent.atomic.AtomicLong();
+
+    private static final class Task implements Runnable, Comparable<Task> {
+        final long rank;
+        final long order = ORDER.incrementAndGet();
+        final Runnable r;
+
+        Task(long rank, Runnable r) {
+            this.rank = rank;
+            this.r = r;
+        }
+
+        @Override
+        public void run() {
+            r.run();
+        }
+
+        @Override
+        public int compareTo(Task o) {
+            if (rank != o.rank) return rank > o.rank ? -1 : 1;
+            return Long.compare(order, o.order);
+        }
+    }
     private static final Map<Integer, Job> JOBS = new ConcurrentHashMap<>();
     private static final Map<String, Object[]> CHAPTERS = new ConcurrentHashMap<>();
     private static SharedPreferences sp;
@@ -196,8 +221,8 @@ public final class Finder {
 
     private static double hitRate(String id) {
         long[] c = CARD.get(id);
-        if (c == null) return 0.3;
-        return (c[1] + 1.0) / (c[0] + 3.0);
+        if (c == null) return 0.1;
+        return (c[1] + 0.5) / (c[0] + 5.0);
     }
 
     private static String net() {
@@ -290,8 +315,13 @@ public final class Finder {
         trace("engelli sayıldı (" + key + "), 6 saat bölünerek denenecek");
     }
 
+    private static boolean dex(SourceInfo s) {
+        String h = bare(s.host());
+        return h.equals("mangadex.org") || h.endsWith(".mangadex.org");
+    }
+
     private static int rank(SourceInfo s) {
-        return speed(s.id) - Sources.quality(s.id) * 20 - (int) (hitRate(s.id) * 8000);
+        return speed(s.id) - Sources.quality(s.id) * 20 - (int) (hitRate(s.id) * 30000);
     }
 
     private static int speed(String id) {
@@ -513,6 +543,7 @@ public final class Finder {
         Job j = JOBS.get(show.id);
         Job old = null;
         if (j != null && (j.richer(show) || j.vpn != com.mancat.app.Region.vpn())) {
+            trace("finder (" + show.id + "): restarting search, " + (j.vpn != com.mancat.app.Region.vpn() ? "network changed" : "richer names") + ", old job done=" + j.done);
             j.retire();
             if (j.vpn == com.mancat.app.Region.vpn() && !j.done) old = j;
             j = null;
@@ -601,7 +632,7 @@ public final class Finder {
 
         boolean richer(Show s) {
             synchronized (this) {
-                if (!lists.isEmpty()) return false;
+                if (!lists.isEmpty() || !matches.isEmpty()) return false;
             }
             return s.trNames.size() > show.trNames.size() || s.names.size() > show.names.size() || s.rawNames.size() > show.rawNames.size();
         }
@@ -645,9 +676,17 @@ public final class Finder {
             return done && System.currentTimeMillis() - started > CHAPTER_TTL;
         }
 
+        private volatile long rank = RANK.incrementAndGet();
+
+        private void work(Runnable r) {
+            POOL.execute(new Task(rank, r));
+        }
+
         synchronized void listen(Listener l) {
+            rank = RANK.incrementAndGet();
             if (!listeners.contains(l)) listeners.add(l);
             Result r = result;
+            trace("finder (" + show.id + "): listener attached, " + listeners.size() + " listening, searched " + r.searched + "/" + r.total + ", " + r.entries.size() + " chapters, retired=" + retired);
             if (r.searched > 0 || r.done || !r.entries.isEmpty()) l.update(r);
         }
 
@@ -675,10 +714,12 @@ public final class Finder {
             boolean adult = hentai || show.mature;
             int skipped = 0;
             int rested = 0;
+            List<SourceInfo> tired = new ArrayList<>();
             for (SourceInfo s : all) {
                 if (s.nsfw && (!mature || !adult) || hentai && !s.nsfw) continue;
                 if (resting(s.id) && !(s.nsfw && vpn)) {
                     rested++;
+                    tired.add(s);
                     continue;
                 }
                 if (barred(s.id)) {
@@ -692,6 +733,9 @@ public final class Finder {
                 total = todo.size();
             }
             todo.sort((a, b) -> {
+                int da = dex(a) ? 1 : 0;
+                int db = dex(b) ? 1 : 0;
+                if (da != db) return db - da;
                 int ra = isRaw(a.lang) ? 1 : 0;
                 int rb = isRaw(b.lang) ? 1 : 0;
                 if (ra != rb) return rb - ra;
@@ -700,6 +744,15 @@ public final class Finder {
                 if (pa != pb) return pb - pa;
                 return Integer.compare(rank(a), rank(b));
             });
+            if (!tired.isEmpty()) {
+                StringBuilder names = new StringBuilder();
+                for (SourceInfo s : tired) names.append(names.length() == 0 ? "" : ", ").append(s.id);
+                trace("finder (" + show.id + "): resting sites go last: " + names);
+                todo.addAll(tired);
+                synchronized (this) {
+                    total = todo.size();
+                }
+            }
             Map<String, Manga> valid = new LinkedHashMap<>();
             if (cached != null) for (Map.Entry<String, Manga> e : cached.entrySet()) {
                 SourceInfo ci = Sources.info(e.getKey());
@@ -716,7 +769,7 @@ public final class Finder {
                     int other = 0;
                     for (SourceInfo s : todo) {
                         if (valid.containsKey(s.id)) continue;
-                        if (isRaw(s.lang) || (preferred().equals(s.lang) ? own++ < FIRST_PREFERRED : other++ < FIRST_OTHER)) extra.add(s);
+                        if (isRaw(s.lang) || dex(s) || (preferred().equals(s.lang) ? own++ < FIRST_PREFERRED : other++ < FIRST_OTHER)) extra.add(s);
                         else later.add(s);
                     }
                 }
@@ -726,12 +779,12 @@ public final class Finder {
                 }
                 pending.set(valid.size() + extra.size());
                 trace("bulucu (" + show.id + "): önbellekte " + valid.size() + " site eşleşmesi" + (recheck ? ", yeniden tarama " + extra.size() + " site, sonra " + later.size() : "") + ", toplam aday " + todo.size());
-                for (Map.Entry<String, Manga> e : valid.entrySet()) POOL.execute(() -> chapters(e.getKey(), e.getValue()));
+                for (Map.Entry<String, Manga> e : valid.entrySet()) work(() -> chapters(e.getKey(), e.getValue()));
                 if (!extra.isEmpty()) {
                     synchronized (this) {
                         held = () -> {
                             trace("bulucu (" + show.id + "): yeniden tarama başlıyor, " + extra.size() + " site");
-                            for (SourceInfo s : extra) POOL.execute(() -> search(s));
+                            for (SourceInfo s : extra) work(() -> search(s));
                         };
                     }
                     TIMER.schedule(this::release, HOLD_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -749,7 +802,7 @@ public final class Finder {
             int ownMost = save ? FIRST_PREFERRED / 2 : FIRST_PREFERRED;
             int otherMost = save ? FIRST_OTHER / 2 : FIRST_OTHER;
             for (SourceInfo s : todo) {
-                if (isRaw(s.lang)) first.add(s);
+                if (isRaw(s.lang) || dex(s)) first.add(s);
                 else if (preferred().equals(s.lang) ? own++ < ownMost : other++ < otherMost) first.add(s);
                 else later.add(s);
             }
@@ -759,7 +812,7 @@ public final class Finder {
             pending.set(first.size());
             if (save) trace("bulucu (" + show.id + "): veri tasarrufu açık, ilk dalga küçültüldü, ikinci dalga yalnız sonuç yoksa");
             trace("bulucu (" + show.id + "): önbellek yok, ilk dalga " + first.size() + " site, sonra " + later.size() + " site");
-            for (SourceInfo s : first) POOL.execute(() -> search(s));
+            for (SourceInfo s : first) work(() -> search(s));
             if (!later.isEmpty() && !save) TIMER.schedule(this::early, EARLY_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         }
 
@@ -772,7 +825,7 @@ public final class Finder {
                 total += next.size();
                 pending.addAndGet(next.size());
             }
-            for (SourceInfo s : next) POOL.execute(() -> search(s));
+            for (SourceInfo s : next) work(() -> search(s));
         }
 
         private final List<SourceInfo> later = new ArrayList<>();
@@ -920,23 +973,31 @@ public final class Finder {
         }
 
         private void search(SourceInfo s) {
+            step(s, null, 0, null, !deep && !isRaw(s.lang));
+        }
+
+        private void step(SourceInfo s, List<String> qs, int qi, java.util.Set<String> looked, boolean wide) {
             com.mancat.engine.net.Http.QUICK.set(8000);
             try {
-                searchNow(s);
+                searchNow(s, qs, qi, looked, wide);
             } finally {
                 com.mancat.engine.net.Http.QUICK.remove();
             }
         }
 
-        private void searchNow(SourceInfo s) {
+        private void searchNow(SourceInfo s, List<String> qs, int qi, java.util.Set<String> looked, boolean wide) {
+            boolean again = false;
             try {
                 MangaSource src = Sources.get(s.id);
                 if (retired || src == null || !src.supportsSearch()) return;
-                java.util.Set<String> looked = new java.util.HashSet<>();
+                if (qs == null) {
+                    qs = new ArrayList<>(queries(s));
+                    looked = new java.util.HashSet<>();
+                }
                 int outcome = 0;
-                List<String> qs = new ArrayList<>(queries(s));
-                boolean wide = !deep && !isRaw(s.lang);
-                for (int qi = 0; qi < qs.size(); qi++) {
+                body:
+                if (qi < qs.size()) {
+                    if (retired) return;
                     String q = qs.get(qi);
                     List<Manga> found;
                     long t0 = System.currentTimeMillis();
@@ -964,7 +1025,7 @@ public final class Finder {
                         if (com.mancat.engine.net.Http.blocked(e)) blocked.add(s.id);
                         else if (!unreachable(e)) scored(s.id, true, false);
                         outcome = 2;
-                        break;
+                        break body;
                     }
                     Manga pick = null;
                     double top = 0;
@@ -1004,7 +1065,7 @@ public final class Finder {
                         trace("eşleşti " + s.id + ": " + pick.title);
                         pending.incrementAndGet();
                         chapters(s.id, pick);
-                        break;
+                        break body;
                     }
                     if (wide && qi == qs.size() - 1) {
                         wide = false;
@@ -1021,14 +1082,25 @@ public final class Finder {
                             }
                         }
                     }
+                    if (qi + 1 < qs.size()) {
+                        List<String> nq = qs;
+                        java.util.Set<String> nl = looked;
+                        boolean nw = wide;
+                        int next = qi + 1;
+                        again = true;
+                        work(() -> step(s, nq, next, nl, nw));
+                        return;
+                    }
                 }
                 if (outcome == 1 || outcome == 0 && !deep) scored(s.id, false, outcome == 1);
             } finally {
-                synchronized (this) {
-                    searched++;
+                if (!again) {
+                    synchronized (this) {
+                        searched++;
+                    }
+                    if (pending.decrementAndGet() == 0) finish();
+                    else publish(done);
                 }
-                if (pending.decrementAndGet() == 0) finish();
-                else publish(done);
             }
         }
 
@@ -1117,7 +1189,7 @@ public final class Finder {
                 later.clear();
             }
             if (next != null) {
-                for (SourceInfo s : next) POOL.execute(() -> search(s));
+                for (SourceInfo s : next) work(() -> search(s));
                 return;
             }
             boolean empty;
@@ -1137,7 +1209,7 @@ public final class Finder {
                         searched = total - again.size();
                     }
                     pending.set(again.size());
-                    for (SourceInfo s : again) POOL.execute(() -> search(s));
+                    for (SourceInfo s : again) work(() -> search(s));
                     return;
                 }
             }
@@ -1151,7 +1223,7 @@ public final class Finder {
                         searched = total - again.size();
                     }
                     pending.set(again.size());
-                    for (SourceInfo s : again) POOL.execute(() -> search(s));
+                    for (SourceInfo s : again) work(() -> search(s));
                     return;
                 }
             }

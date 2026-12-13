@@ -47,6 +47,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private static final ExecutorService PAGE = Executors.newFixedThreadPool(4);
     private static final ExecutorService PREP = Executors.newSingleThreadExecutor(low("next-translate"));
     private static final ExecutorService TRANSLATE = Executors.newFixedThreadPool(6, low("page-translate"));
+    private static final ExecutorService GSCAN = Executors.newSingleThreadExecutor(low("gemini-scan"));
     private int translating;
     private View trPanel;
     private boolean translateOn;
@@ -195,6 +196,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         key = getIntent().getStringExtra("key");
         PageView.font = bubbleFont();
         com.mancat.reader.BubbleTranslator.store = new java.io.File(getFilesDir(), "translations");
+        com.mancat.reader.Gemini.listener = gemini;
         if (com.mancat.reader.Typesetter.faces == null) {
             try {
                 String[] names = com.mancat.reader.Typesetter.FONTS;
@@ -322,10 +324,6 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         devBtn.setOnClickListener(v -> devMenu());
         devBtn.setVisibility(App.prefs().dev() ? View.VISIBLE : View.GONE);
         tb.addView(devBtn, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
-        ImageView dl = Ui.icon(this, R.drawable.ic_download, 22, Ui.WHITE);
-        dl.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        dl.setOnClickListener(v -> downloadPage());
-        tb.addView(dl, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         tb.addView(translateCell, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         topBar = tb;
         root.addView(tb, new FrameLayout.LayoutParams(-1, top + Ui.dp(this, 72), Gravity.TOP));
@@ -483,7 +481,66 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             decodeAhead(decodeFrom);
             main.post(this::applySpots);
             main.postDelayed(this::applySpots, 350);
+            scanChapter(readingAt());
         }
+    }
+
+    private int gscanToken;
+    private final java.util.Set<String> upgradedOnce = new java.util.HashSet<>();
+    private final com.mancat.reader.Gemini.Listener gemini = u -> main.post(() -> upgraded(u));
+
+    private void scanChapter(int from) {
+        if (!fullMode() || option == null || entry == null || pages.isEmpty() || !com.mancat.reader.Gemini.enabled()) return;
+        String lang = target();
+        String src = option.lang;
+        if (lang.equals(src)) return;
+        List<String> names = new ArrayList<>();
+        if (show != null) names.addAll(show.names);
+        String country = show == null ? null : show.country;
+        List<String> urls = new ArrayList<>(pages);
+        int start = Math.max(0, Math.min(from, urls.size() - 1));
+        com.mancat.reader.Gemini.chapter(entry.key + "|" + src + "|" + urls.get(0), urls, start, lang, src, names);
+        int token = ++gscanToken;
+        if (com.mancat.app.Data.saving()) return;
+        int chapter = loadToken;
+        MangaSource engine = option.engine();
+        int w = width;
+        List<String> order = new ArrayList<>();
+        for (int i = start + 2; i < urls.size(); i++) order.add(urls.get(i));
+        for (int i = 0; i < Math.min(start + 2, urls.size()); i++) order.add(urls.get(i));
+        GSCAN.execute(() -> {
+            for (String url : order) {
+                if (token != gscanToken || chapter != loadToken || isFinishing() || !fullMode()) return;
+                if (com.mancat.reader.Gemini.known(url)) continue;
+                Tiles t = null;
+                try {
+                    Map<String, String> headers = engine == null ? Collections.<String, String>emptyMap() : engine.imageHeaders(url);
+                    t = Tiles.decode(bytes(url, headers), w);
+                    com.mancat.reader.BubbleTranslator.preread(url, t, src, names, country);
+                } catch (Throwable ignored) {
+                } finally {
+                    if (t != null) for (android.graphics.Bitmap b : t.parts) b.recycle();
+                }
+            }
+        });
+    }
+
+    private void upgraded(String url) {
+        if (isFinishing() || !translateOn || !pages.contains(url)) return;
+        List<com.mancat.reader.BubbleTranslator.Spot> old = SPOTS.get(url);
+        if (old != null && !old.isEmpty() && "gemini".equals(old.get(0).engine)) return;
+        com.mancat.reader.BubbleTranslator.forget(url);
+        if (old == null || !upgradedOnce.add(url)) return;
+        SPOTS.remove(url);
+        com.mancat.reader.Trace.at(url, "reader: Gemini translation arrived, retypesetting page");
+        Tiles[] use = {null};
+        eachPage(v -> {
+            if (url.equals(v.url()) && v.tiles() != null) use[0] = v.tiles();
+        });
+        if (use[0] == null) use[0] = MEMORY.get(url);
+        if (use[0] == null) return;
+        held.put(url, old);
+        enqueueSpots(url, use[0], true);
     }
 
     private final Map<String, List<com.mancat.reader.BubbleTranslator.Spot>> SPOTS = Collections.synchronizedMap(new java.util.LinkedHashMap<String, List<com.mancat.reader.BubbleTranslator.Spot>>(16, 0.75f, true) {
@@ -658,6 +715,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                         if (fullMode()) eachPage(v -> {
                             if (url.equals(v.url())) v.setSpots(done);
                         });
+                        if (!done.isEmpty() && "google".equals(done.get(0).engine) && com.mancat.reader.Gemini.has(url)) main.post(() -> upgraded(url));
                     } else if (old != null) {
                         com.mancat.reader.Trace.at(url, "okuyucu: yeniden çeviri başarısız (kod " + fail + "), önceki sonuç kaldı");
                         SPOTS.put(url, old);
@@ -958,60 +1016,6 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         if (uri == null) throw new java.io.IOException("insert");
         try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
             if (os != null) os.write(data);
-        }
-    }
-
-    private void downloadPage() {
-        final View area = reading();
-        if (area == null || area.getWidth() == 0) return;
-        final int w = area.getWidth();
-        final int h = area.getHeight();
-        final List<android.graphics.Bitmap> sheets = new ArrayList<>();
-        int shownAt = readingAt();
-        for (int k = shownAt; k < Math.min(pages.size(), shownAt + 2); k++) {
-            android.graphics.Bitmap sh = com.mancat.reader.BubbleTranslator.sheet(pages.get(k));
-            if (sh != null && !sh.isRecycled()) sheets.add(sh);
-        }
-        final android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
-        int[] loc = new int[2];
-        area.getLocationInWindow(loc);
-        android.graphics.Rect src = new android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
-        try {
-            android.view.PixelCopy.request(getWindow(), src, bmp, result -> {
-                if (result != android.view.PixelCopy.SUCCESS) {
-                    android.widget.Toast.makeText(this, com.mancat.app.L.t("Could not download"), android.widget.Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                new Thread(() -> {
-                    boolean ok = false;
-                    try {
-                        android.content.ContentValues cv = new android.content.ContentValues();
-                        cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "mancat_sayfa_" + System.currentTimeMillis() + ".png");
-                        cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "image/png");
-                        android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                        if (uri != null) try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                            if (os != null) ok = bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, os);
-                        }
-                    } catch (Exception ignored) {
-                    }
-                    for (int k = 0; k < sheets.size(); k++) {
-                        try {
-                            android.content.ContentValues cv = new android.content.ContentValues();
-                            cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "mancat_ocr_" + System.currentTimeMillis() + "_" + k + ".png");
-                            cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "image/png");
-                            android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                            if (uri != null) try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                                if (os != null) sheets.get(k).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, os);
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    final boolean done = ok;
-                    main.post(() -> android.widget.Toast.makeText(this, com.mancat.app.L.t(done ? "Downloaded" : "Could not download"), android.widget.Toast.LENGTH_SHORT).show());
-                }).start();
-            }, main);
-        } catch (Exception e) {
-            android.widget.Toast.makeText(this, com.mancat.app.L.t("Could not download"), android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1773,6 +1777,8 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                         if (paged) flip.reset(at);
                         else list.setSelection(at);
                         showBars(false);
+                        upgradedOnce.clear();
+                        scanChapter(at);
                     });
                     return;
                 }
@@ -1903,6 +1909,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         if (trMenu != null) trMenu.dismiss();
         Finder.forget(this);
         loadToken++;
+        if (com.mancat.reader.Gemini.listener == gemini) com.mancat.reader.Gemini.listener = null;
         MEMORY.evictAll();
     }
 

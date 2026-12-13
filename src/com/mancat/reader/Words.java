@@ -467,8 +467,20 @@ public final class Words {
         return shape(w, best);
     }
 
+    private static boolean numberish(String w) {
+        int d = 0;
+        int l = 0;
+        for (int i = 0; i < w.length(); i++) {
+            char c = w.charAt(i);
+            if (Character.isDigit(c)) d++;
+            else if ("OoIlSsBZ".indexOf(c) >= 0) l++;
+            else if (Character.isLetter(c)) return false;
+        }
+        return d > l;
+    }
+
     private static String digits(Map<String, Integer> r, String w) {
-        if (UNIT.matcher(w).matches()) return null;
+        if (UNIT.matcher(w).matches() || numberish(w)) return null;
         java.util.regex.Matcher wn = WORD_NUM.matcher(w);
         if (wn.matches() && has(r, wn.group(1).toLowerCase(Locale.ENGLISH))) return wn.group(1) + " " + wn.group(2);
         java.util.regex.Matcher nw = NUM_WORD.matcher(w);

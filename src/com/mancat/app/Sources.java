@@ -46,7 +46,7 @@ public final class Sources {
             if (file.exists()) saved = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
         } catch (Exception ignored) {
         }
-        if (App.prefs().sourceRepo().isEmpty() || !load(saved)) load(EMPTY);
+        if (repos().isEmpty() || !load(saved)) load(EMPTY);
         com.mancat.engine.net.Http.relocator = Sources::relocate;
         IO.execute(Sources::fetch);
     }
@@ -119,28 +119,83 @@ public final class Sources {
         return (r.endsWith("/") ? r : r + "/") + "sources.json";
     }
 
-    public static void setRepo(String repo, java.util.function.IntConsumer done) {
+    public static List<String> repos() {
+        return App.prefs().sourceRepos();
+    }
+
+    public static int repoCount(String repo) {
+        Integer n = REPO_COUNT.get(repoUrl(repo));
+        return n == null ? -1 : n;
+    }
+
+    public static void addRepo(String repo, java.util.function.IntConsumer done) {
         IO.execute(() -> {
             String r = repo == null ? "" : repo.trim();
-            App.prefs().setSourceRepo(r);
-            version = "";
-            stamp = 0;
-            fetched = 0;
-            int n;
-            if (r.isEmpty()) {
-                file.delete();
-                load(EMPTY);
-                n = 0;
-            } else {
-                n = fetch() ? count() : -1;
+            int n = -1;
+            List<String> list = new ArrayList<>(repos());
+            if (!r.isEmpty() && !list.contains(r)) {
+                String url = repoUrl(r);
+                try {
+                    String body = com.mancat.net.Http.getText(url);
+                    JsonObject o = JsonParser.object().from(body);
+                    JsonArray items = o.getArray("sources");
+                    if (items != null && !items.isEmpty()) {
+                        Files.write(repoFile(url).toPath(), body.getBytes(StandardCharsets.UTF_8));
+                        list.add(r);
+                        App.prefs().setSourceRepos(list);
+                        version = "";
+                        fetch();
+                        n = Math.max(0, repoCount(r));
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("mancat", "repo add failed: " + url, e);
+                }
+            } else if (list.contains(r)) {
+                n = repoCount(r);
             }
-            int result = n;
-            if (done != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> done.accept(result));
+            post(done, n);
         });
     }
 
+    public static void removeRepo(String repo, java.util.function.IntConsumer done) {
+        IO.execute(() -> {
+            List<String> list = new ArrayList<>(repos());
+            list.remove(repo);
+            App.prefs().setSourceRepos(list);
+            repoFile(repoUrl(repo)).delete();
+            version = "";
+            if (list.isEmpty()) {
+                file.delete();
+                load(EMPTY);
+            } else {
+                fetch();
+            }
+            post(done, count());
+        });
+    }
+
+    private static void post(java.util.function.IntConsumer done, int n) {
+        if (done != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> done.accept(n));
+    }
+
+    private static final Map<String, Integer> REPO_COUNT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static File repoFile(String url) {
+        File dir = new File(file.getParentFile(), "source-repos");
+        dir.mkdirs();
+        return new File(dir, Integer.toHexString(url.hashCode()) + ".json");
+    }
+
+    private static JsonObject readRepo(File f) {
+        try {
+            return f.exists() ? JsonParser.object().from(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static void refreshIfStale() {
-        if (App.prefs().sourceRepo().isEmpty()) return;
+        if (repos().isEmpty()) return;
         if (System.currentTimeMillis() - fetched > STALE && !FETCHING.get()) IO.execute(Sources::fetch);
     }
 
@@ -156,22 +211,57 @@ public final class Sources {
     }
 
     private static boolean fetchNow() {
+        List<String> list = repos();
+        if (list.isEmpty()) return false;
+        JsonArray merged = new JsonArray();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        StringBuilder v = new StringBuilder();
+        long at = 0;
+        boolean any = false;
+        for (String r : list) {
+            String url = repoUrl(r);
+            File cache = repoFile(url);
+            JsonObject o = null;
+            try {
+                String body = com.mancat.net.Http.getText(url);
+                o = JsonParser.object().from(body);
+                JsonObject old = readRepo(cache);
+                if (old != null && old.getLong("at", 0) > o.getLong("at", 0)) o = old;
+                else Files.write(cache.toPath(), body.getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                o = readRepo(cache);
+            }
+            JsonArray items = o == null ? null : o.getArray("sources");
+            if (items == null) continue;
+            any = true;
+            int n = 0;
+            for (int i = 0; i < items.size(); i++) {
+                JsonObject d = items.getObject(i);
+                String id = d == null ? "" : d.getString("id", "");
+                if (id.isEmpty() || !seen.add(id)) continue;
+                merged.add(d);
+                n++;
+            }
+            REPO_COUNT.put(url, n);
+            v.append(o.getString("v", "")).append('.');
+            at = Math.max(at, o.getLong("at", 0));
+        }
+        fetched = System.currentTimeMillis();
+        if (!any) return false;
+        String mv = v.toString();
+        if (mv.equals(version) && count() > 0) return true;
+        JsonObject pack = J("sources", merged);
+        pack.put("v", mv);
+        pack.put("at", at);
+        String body = JsonWriter.string(pack);
+        if (!load(body)) return false;
         try {
-            String url = repoUrl(App.prefs().sourceRepo());
-            if (url.isEmpty()) return false;
-            String body = com.mancat.net.Http.getText(url);
-            fetched = System.currentTimeMillis();
-            JsonObject o = JsonParser.object().from(body);
-            if (version.equals(o.getString("v", "")) && count() > 0) return true;
-            if (count() > 0 && o.getLong("at", 0) < stamp) return true;
-            if (!load(body)) return false;
             File tmp = new File(file.getPath() + ".tmp");
             Files.write(tmp.toPath(), body.getBytes(StandardCharsets.UTF_8));
             if (!tmp.renameTo(file)) tmp.delete();
-            return true;
-        } catch (Exception e) {
-            return false;
+        } catch (Exception ignored) {
         }
+        return true;
     }
 
     private static synchronized boolean load(String body) {

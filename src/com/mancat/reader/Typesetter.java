@@ -270,6 +270,8 @@ public final class Typesetter {
             for (Cell c : j.cells) top = Math.max(top, c.s0);
             if (j.locked) continue;
             int face = top >= ref * BIG && j.heavy ? LOUD : j.face == ANTON ? j.plainFace : j.face;
+            if (narrow(face)) face = narrow(j.plainFace) ? 0 : j.plainFace;
+            if (narrow(j.plainFace)) j.plainFace = 0;
             if (face == j.face) continue;
             for (Cell c : j.cells) if (c.cap > 0) c.s0 = Math.round(c.s0 * capRatio[j.face] / capRatio[face]);
             j.face = face;
@@ -355,6 +357,10 @@ public final class Typesetter {
         if (t3 - t0 > 300 && Trace.active()) Trace.log("  dizgi süre: yerleşim %d ms, denge %d ms, çizim %d ms, %d hücre, alan %dx%d: %s", t1 - t0, t2 - t1, t3 - t2, j.cells.size(), j.b == null ? 0 : j.b.w, j.b == null ? 0 : j.b.h, j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
         if (png == null) return false;
         BubbleTranslator.Spot lead = j.pieces.get(0).spot;
+        for (Piece p : j.pieces) if (!p.keep && p.spot != null) {
+            lead = p.spot;
+            break;
+        }
         lead.patches.add(png);
         lead.patchAts.add(new Rect(j.b.ox, j.b.oy, j.b.ox + j.b.w, j.b.oy + j.b.h));
         for (Piece p : j.pieces) if (!p.keep) placed.add(p.spot);
@@ -1523,11 +1529,9 @@ public final class Typesetter {
         }
         boolean upper = ft != null ? ft[4] > 0 : letters < 4 || caps >= letters * 0.6f;
         if (italic) cls = "comic".equals(cls) || "condensed".equals(cls) ? "italic" : cls;
-        boolean thin = !j.free && ft != null && ft[6] >= 4 && ft[5] < 0.53f;
         boolean wide = ft != null && ft[6] >= 6 && ft[5] >= 0.6f;
         if (j.matched && (cls == null || cls.isEmpty()) && !(source.trim().startsWith("[") && source.trim().endsWith("]"))) return;
-        if (j.matched) thin = wide = false;
-        if (!italic && thin && (cls == null || cls.isEmpty() || "comic".equals(cls) || "rounded".equals(cls) || "hand".equals(cls))) cls = "condensed";
+        if (j.matched) wide = false;
         if (!italic && wide && "condensed".equals(cls)) cls = "comic";
         if ("comic".equals(cls) && !upper) cls = "rounded";
         String t = source.trim();

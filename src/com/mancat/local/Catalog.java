@@ -1526,7 +1526,21 @@ public final class Catalog {
         String key = Tmdb.LANG + ":ov1:" + id;
         Object hit = store.get(key, 0);
         if (hit instanceof String) return (String) hit;
-        String d = plain(J.s(cachedMedia(id, 0), "description"));
+        JsonObject m = cachedMedia(id, 0);
+        String raw = J.s(m, "description", "");
+        if (raw.isEmpty() && id > 0 && (m == null || !m.getBoolean("descFetched", false))) {
+            try {
+                raw = AniList.description(id);
+            } catch (IOException e) {
+                return "";
+            }
+            if (m != null) {
+                m.put("description", raw);
+                m.put("descFetched", true);
+                store.put("media:" + id, m);
+            }
+        }
+        String d = plain(raw);
         if (d.isEmpty()) return "";
         String o = localized(id, d);
         if (o == null) return english() ? d : "";

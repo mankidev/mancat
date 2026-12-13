@@ -43,6 +43,24 @@ public final class Prefs {
         sp.edit().putString("sourceRepo", url).apply();
     }
 
+    public java.util.List<String> sourceRepos() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String r : sourceRepo().split("\n")) if (!r.trim().isEmpty() && !out.contains(r.trim())) out.add(r.trim());
+        return out;
+    }
+
+    public void setSourceRepos(java.util.List<String> repos) {
+        setSourceRepo(String.join("\n", repos));
+    }
+
+    public String geminiKey() {
+        return sp.getString("geminiKey", "");
+    }
+
+    public void setGeminiKey(String key) {
+        sp.edit().putString("geminiKey", key == null ? "" : key.trim()).apply();
+    }
+
     public int downloadHeight() {
         return sp.getInt("dlHeight", 1080);
     }

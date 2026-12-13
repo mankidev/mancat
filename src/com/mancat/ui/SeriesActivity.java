@@ -1388,9 +1388,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         side.addView(t);
         reveal(t, "title");
         java.util.List<String> alts = new java.util.ArrayList<>();
-        String turkish = show.trNames.isEmpty() || com.mancat.app.L.en() ? null : show.trNames.get(0);
-        for (String n : new String[]{turkish, show.romanized() ? null : show.romaji, show.nativeTitle}) {
-            if (n != null && !n.isEmpty() && !n.equalsIgnoreCase(show.title) && !alts.contains(n)) alts.add(n);
+        java.util.List<String> pool = new java.util.ArrayList<>();
+        if (!com.mancat.app.L.en()) pool.addAll(show.trNames);
+        if (!show.romanized()) pool.add(show.romaji);
+        pool.addAll(show.names);
+        pool.add(show.nativeTitle);
+        pool.addAll(show.rawNames);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (show.title != null) seen.add(show.title.trim().toLowerCase(java.util.Locale.ROOT));
+        if (show.romanized() && show.romaji != null) seen.add(show.romaji.trim().toLowerCase(java.util.Locale.ROOT));
+        for (String n : pool) {
+            if (n == null || n.trim().isEmpty()) continue;
+            if (seen.add(n.trim().toLowerCase(java.util.Locale.ROOT))) alts.add(n.trim());
         }
         if (!alts.isEmpty()) {
             TextView alt = Ui.text(this, 14, 400, 0xFFA0A0A0);
@@ -1401,7 +1410,22 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             al.topMargin = Ui.dp(this, 6);
             side.addView(alt, al);
         }
-        side.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        View gap = new View(this);
+        side.addView(gap, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (!alts.isEmpty()) {
+            TextView alt = (TextView) side.getChildAt(side.indexOfChild(gap) - 1);
+            alt.setOnClickListener(v -> {
+                boolean open = alt.getMaxLines() <= 2;
+                int lines = 2;
+                if (open) {
+                    int room = alt.getHeight() + gap.getHeight() - Ui.dp(this, 16);
+                    lines = Math.max(2, room / Math.max(1, alt.getLineHeight()));
+                }
+                if (lines == alt.getMaxLines()) return;
+                android.transition.TransitionManager.beginDelayedTransition(side, new android.transition.ChangeBounds().setDuration(220));
+                alt.setMaxLines(lines);
+            });
+        }
         if (show.info == null && partial) {
             LinearLayout.LayoutParams sk = new LinearLayout.LayoutParams(Ui.dp(this, 130), Ui.dp(this, 14));
             sk.bottomMargin = Ui.dp(this, 8);

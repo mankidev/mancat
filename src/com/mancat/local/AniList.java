@@ -385,6 +385,11 @@ final class AniList {
         return J.a(J.o(query(q, J.obj("ids", ints(ids))), "Page"), "media");
     }
 
+    static String description(int id) throws IOException {
+        String q = "query($id:Int){Media(id:$id,type:MANGA){description(asHtml:false)}}";
+        return J.s(J.oe(query(q, J.obj("id", id)), "Media"), "description", "");
+    }
+
     static JsonObject details(int id) throws IOException {
         String q = "query($id:Int){Media(id:$id,type:MANGA){description(asHtml:false) genres countryOfOrigin averageScore chapters volumes startDate { year month day } endDate { year month day }"
                 + " idMal staff(sort: [RELEVANCE], perPage: 6) { edges { role node { id name { full native } image { large } } } }"

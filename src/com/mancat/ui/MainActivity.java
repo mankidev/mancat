@@ -111,7 +111,16 @@ public final class MainActivity extends Activity {
         com.mancat.local.Catalog.away(false);
         launching = false;
         com.mancat.app.Sources.refreshIfStale();
+        if (!listWarm) {
+            listWarm = true;
+            getWindow().getDecorView().postDelayed(() -> android.os.Looper.myQueue().addIdleHandler(() -> {
+                if (!isFinishing()) new android.widget.ListView(this);
+                return false;
+            }), 2500);
+        }
     }
+
+    private static boolean listWarm;
 
     private boolean launching;
 
