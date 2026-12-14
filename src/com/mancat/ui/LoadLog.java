@@ -29,12 +29,12 @@ final class LoadLog {
         janks = 0;
         if (!on) return;
         t0 = SystemClock.uptimeMillis();
-        LOG.append("0 ms  başladı: ").append(what).append('\n');
+        LOG.append("0 ms  started: ").append(what).append('\n');
         com.mancat.app.AppLog.watch((job, at, d) -> {
             if (!on) return;
             slow++;
             slowTotal += d;
-            add("ana iş " + d + " ms: " + job, at);
+            add("main thread " + d + " ms: " + job, at);
         });
         lastFrame = 0;
         Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
@@ -46,7 +46,7 @@ final class LoadLog {
                     frames++;
                     if (gap >= 50) {
                         janks++;
-                        add("kare takıldı " + gap + " ms", lastFrame);
+                        add("frame stalled " + gap + " ms", lastFrame);
                     }
                 }
                 lastFrame = ms;
@@ -60,9 +60,11 @@ final class LoadLog {
     }
 
     static void mark(String text) {
-        com.mancat.app.AppLog.add("seri sayfası: " + text);
+        com.mancat.app.AppLog.add("series page: " + text);
         if (!on) return;
-        add(text + (Looper.myLooper() == Looper.getMainLooper() ? "" : " (arka plan)"), SystemClock.uptimeMillis());
+        String where = Looper.myLooper() == Looper.getMainLooper() ? "" : " (background)";
+        int cut = text.indexOf('\n');
+        add(cut < 0 ? text + where : text.substring(0, cut) + where + text.substring(cut), SystemClock.uptimeMillis());
     }
 
     private static long lapAt;
@@ -77,7 +79,7 @@ final class LoadLog {
     }
 
     static void laps() {
-        if (LAPS.length() > 0) mark("parçalar: " + LAPS);
+        if (LAPS.length() > 0) mark("parts: " + LAPS);
     }
 
     static void measureNextFrame(android.view.View v, String what) {
@@ -98,7 +100,7 @@ final class LoadLog {
                 long end = SystemClock.uptimeMillis();
                 long start = at[0] > 0 ? at[0] : at[2];
                 long laid = at[1] > 0 ? at[1] : at[2];
-                mark(what + " ilk karesi " + (end - start) + " ms (yerleşim " + (laid - start) + ", ön çizim " + (at[2] - laid) + ", çizim+sıra " + (end - at[2]) + ")");
+                mark(what + " first frame " + (end - start) + " ms (layout " + (laid - start) + ", pre-draw " + (at[2] - laid) + ", draw+queue " + (end - at[2]) + ")");
             });
             return true;
         };
@@ -106,9 +108,9 @@ final class LoadLog {
     }
 
     static synchronized String text() {
-        StringBuilder b = new StringBuilder("MANCAT SERİ SAYFASI KAYDI\n");
-        b.append("16 ms üstü ana iş: ").append(slow).append(" adet, toplam ").append(slowTotal).append(" ms\n");
-        b.append("kare: ").append(frames).append(", 50 ms üstü takılma: ").append(janks).append("\n\n");
+        StringBuilder b = new StringBuilder("MANCAT SERIES PAGE LOG\n");
+        b.append("main thread over 16 ms: ").append(slow).append(" times, total ").append(slowTotal).append(" ms\n");
+        b.append("frames: ").append(frames).append(", stalls over 50 ms: ").append(janks).append("\n\n");
         b.append(LOG);
         return b.toString();
     }

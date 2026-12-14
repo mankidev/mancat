@@ -62,6 +62,7 @@ public final class Api {
     public static final class Page {
         public final List<Show> shows = new ArrayList<>();
         public boolean next;
+        public boolean later;
     }
 
     public boolean hiddenReal() {
@@ -130,6 +131,15 @@ public final class Api {
         }
     }
 
+    public void warmSimilar(int id) {
+        synchronized (similarLocks.computeIfAbsent(id, k -> new Object())) {
+            try {
+                local(() -> cat().similar(id));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private void similarNow(Show s) throws IOException {
         if (s.info == null || !s.info.later) return;
         JsonObject o = local(() -> cat().similar(s.id));
@@ -139,6 +149,7 @@ public final class Api {
         if (a != null) for (int i = 0; i < a.size(); i++) near.add(new Show(a.getObject(i)));
         a = o.getArray("more");
         if (a != null) for (int i = 0; i < a.size(); i++) wide.add(new Show(a.getObject(i)));
+        s.info.similarTrace = o.getString("trace", null);
         s.info.fill(near, wide);
         com.mancat.ui.Details.warm(near);
     }
@@ -211,6 +222,11 @@ public final class Api {
         return out;
     }
 
+    public String[] tagInfo(String name) throws IOException {
+        JsonObject o = local(() -> cat().tagInfo(name));
+        return new String[]{o.getString("description", ""), o.getString("icon", "tag")};
+    }
+
     public List<String> labels(List<String> names) throws IOException {
         JsonArray in = new JsonArray();
         in.addAll(names);
@@ -262,6 +278,16 @@ public final class Api {
 
     public Page browse(int page, String query, String genre, String sort, boolean front) throws IOException {
         JsonObject o = local(() -> cat().dress(cat().browse(page, query, genre, sort, front)));
+        Page p = new Page();
+        JsonArray a = o.getArray("shows");
+        if (a != null) for (int i = 0; i < a.size(); i++) p.shows.add(new Show(a.getObject(i)));
+        p.next = o.getBoolean("next", false);
+        p.later = o.getBoolean("later", false);
+        return p;
+    }
+
+    public Page browseRest(int page, String query, String genre) throws IOException {
+        JsonObject o = local(() -> cat().dress(cat().browseRest(page, query, genre, "")));
         Page p = new Page();
         JsonArray a = o.getArray("shows");
         if (a != null) for (int i = 0; i < a.size(); i++) p.shows.add(new Show(a.getObject(i)));

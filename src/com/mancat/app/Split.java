@@ -58,12 +58,12 @@ public final class Split {
         if (n < STYLES) {
             int next = (STYLE.getOrDefault(key(host), 0) + 1) % STYLES;
             STYLE.put(key(host), next);
-            Finder.note("bölme tutmadı (" + host + ", " + why + "), " + (next + 1) + ". yöntem denenecek");
+            Finder.note("split failed (" + host + ", " + why + "), " + (next + 1) + ". method next");
             return;
         }
         STRIKES.remove(key(host));
         FAILED.put(key(host), System.currentTimeMillis() + FAIL_MS);
-        Finder.note("bölme işe yaramadı (" + host + ", " + why + ")");
+        Finder.note("split did not help (" + host + ", " + why + ")");
     }
 
     private static Proxy proxy() throws IOException {
@@ -153,7 +153,7 @@ public final class Split {
                     try {
                         send(so, hello, host, STYLE.getOrDefault(key(host), 0));
                     } catch (IOException e) {
-                        fail(host, "gönderirken " + e.getClass().getSimpleName());
+                        fail(host, "while sending " + e.getClass().getSimpleName());
                         return;
                     }
                 } else {
@@ -183,7 +183,7 @@ public final class Split {
                 byte[] buf = new byte[16384];
                 long got = 0;
                 boolean ok = false;
-                String why = "bağlantı kapandı";
+                String why = "connection closed";
                 try {
                     int n;
                     while ((n = si.read(buf)) > 0) {
@@ -240,7 +240,7 @@ public final class Split {
         if (got == null) {
             got = within(doh, 4000);
             if (got == null) got = doh("https://1.1.1.1/dns-query?type=A&name=", host);
-            if (got != null && DNS_BLOCKED.add(host)) Finder.note("DNS engelli, şifreli DNS'ten bulundu: " + host);
+            if (got != null && DNS_BLOCKED.add(host)) Finder.note("DNS blocked, resolved over encrypted DNS: " + host);
         } else {
             doh.cancel(true);
         }

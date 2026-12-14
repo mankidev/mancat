@@ -196,7 +196,7 @@ final class HoldCard {
         }
         seeking = true;
         began = android.os.SystemClock.uptimeMillis();
-        mark("aranıyor");
+        mark("searching");
         Show cached = SeriesActivity.CACHE.get(show.id);
         Show ready = cached != null ? cached : !show.names.isEmpty() && !show.genres.isEmpty() ? show : null;
         if (ready != null) {
@@ -215,7 +215,7 @@ final class HoldCard {
                 }
             }
             Show target = full;
-            mark("seri bilgisi geldi");
+            mark("series info arrived");
             cell.post(() -> {
                 seek = r -> cell.post(() -> pick(r));
                 com.mancat.source.Finder.find(target, seek);
@@ -232,7 +232,7 @@ final class HoldCard {
             if (first == null || e.number < first.number) first = e;
         }
         if (first == null) {
-            if (r.done) mark("hiçbir kaynakta bulunamadı");
+            if (r.done) mark("not found in any source");
             return;
         }
         if (first.number > 1 && !r.done && !grace) {
@@ -246,7 +246,7 @@ final class HoldCard {
             return;
         }
         picked = true;
-        mark("bölüm " + first.key + " seçildi, " + first.options.size() + " kaynak");
+        mark("chapter " + first.key + " picked, " + first.options.size() + " sources");
         com.mancat.source.Finder.Listener l = seek;
         cell.post(() -> com.mancat.source.Finder.forget(l));
         List<com.mancat.source.Finder.Option> options = new ArrayList<>(first.options);
@@ -280,7 +280,7 @@ final class HoldCard {
                     com.mancat.source.Finder.Result now = com.mancat.source.Finder.last(show.id);
                     if (now == null || now.done || !open || android.os.SystemClock.uptimeMillis() > giveUp) break;
                     if (!waited) {
-                        mark("başka kaynak bekleniyor");
+                        mark("waiting for another source");
                         waited = true;
                     }
                     try {
@@ -290,7 +290,7 @@ final class HoldCard {
                     }
                     continue;
                 }
-                mark("yeni kaynak: " + queue.size());
+                mark("new source: " + queue.size());
             }
             f = Peek.race(queue);
             if (f == null) {
@@ -298,23 +298,23 @@ final class HoldCard {
                 queue = new ArrayList<>();
                 continue;
             }
-            mark("sayfa listesi geldi, " + f.urls.size() + " sayfa");
+            mark("page list arrived, " + f.urls.size() + " pages");
             Object[] h = head(f);
             if (h != null) {
                 start = (Integer) h[0];
                 head = (android.graphics.Bitmap) h[1];
                 break;
             }
-            mark("ilk sayfalar inmedi, kaynak değişiyor");
+            mark("first pages did not load, switching source");
             tried.add(optionId(f.option));
             queue.remove(f.option);
             f = null;
         }
         if (f == null) {
-            mark("hiçbir kaynaktan sayfa inmedi");
+            mark("no source delivered pages");
             return;
         }
-        mark("ilk sayfa indi: " + start);
+        mark("first page loaded: " + start);
         Peek.Found got = f;
         boolean tall = head != null && (head.getHeight() > head.getWidth() * 2 || show.romanized() && head.getHeight() >= head.getWidth());
         if (tall) {
@@ -454,7 +454,7 @@ final class HoldCard {
     private long began;
 
     private void mark(String what) {
-        com.mancat.app.AppLog.add("önizleme " + show.id + ": " + what + " +" + (android.os.SystemClock.uptimeMillis() - began) + " ms");
+        com.mancat.app.AppLog.add("preview " + show.id + ": " + what + " +" + (android.os.SystemClock.uptimeMillis() - began) + " ms");
     }
 
     private static final ExecutorService PAGES = Executors.newFixedThreadPool(2, com.mancat.app.Pools.low("card-pages"));
@@ -627,7 +627,7 @@ final class HoldCard {
     private String meta(Show s) {
         StringBuilder b = new StringBuilder(com.mancat.app.L.t(s.kind()));
         int count = s.total > 0 ? s.total : show.total;
-        if (count > 0) b.append(" · ").append(com.mancat.app.L.f("%s episodes", count));
+        if (count > 0) b.append(" · ").append(com.mancat.app.L.f("%s chapters", count));
         int year = s.year > 0 ? s.year : show.year;
         if (year > 0) b.append(" · ").append(year);
         return b.toString();

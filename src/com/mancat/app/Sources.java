@@ -112,6 +112,7 @@ public final class Sources {
     public static String repoUrl(String repo) {
         String r = repo == null ? "" : repo.trim();
         if (r.isEmpty()) return "";
+        if (r.matches("[A-Za-z0-9_-][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+/?")) r = "github.com/" + r;
         if (!r.startsWith("http://") && !r.startsWith("https://")) r = "https://" + r;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("^https://github\\.com/([^/]+)/([^/]+?)(?:\\.git)?/?$").matcher(r);
         if (m.find()) return "https://raw.githubusercontent.com/" + m.group(1) + "/" + m.group(2) + "/main/sources.json";

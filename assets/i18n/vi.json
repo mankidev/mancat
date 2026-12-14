@@ -257,5 +257,16 @@
  "Gemini API key": "Khóa API Gemini",
  "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Không bắt buộc. Giúp bản dịch trang tự nhiên hơn. Lấy khóa miễn phí tại aistudio.google.com/apikey",
  "Source repositories": "Kho nguồn",
- "Remove": "Gỡ"
+ "Remove": "Gỡ",
+ "%s chapters": "%s chương",
+ "Continue: chapter %s": "Tiếp tục: chương %s",
+ "Chapter %s is out": "Chương %s đã ra mắt",
+ "Chapters": "Chương",
+ "Latest chapters": "Chương mới nhất",
+ "New chapters": "Chương mới",
+ "Not translated to your language or English yet. Searching other sites (%s/%s)": "Chưa được dịch sang ngôn ngữ của bạn hoặc tiếng Anh. Đang tìm trên các trang khác (%s/%s)",
+ "Not translated to your language or English yet.": "Chưa được dịch sang ngôn ngữ của bạn hoặc tiếng Anh.",
+ "Not translated to your language or English. MangaDex has it in: %s": "Không có bản dịch sang ngôn ngữ của bạn hoặc tiếng Anh. MangaDex có bằng: %s",
+ "Show series": "Xem truyện",
+ "No description yet.": "Chưa có mô tả."
 }

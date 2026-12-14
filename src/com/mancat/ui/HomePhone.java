@@ -85,7 +85,7 @@ final class HomePhone {
 
     static String heroLine(Show s) {
         int p = Library.progress(s.id);
-        if (p > 0 && (s.aired == 0 || p < s.aired) && (s.total == 0 || p < s.total)) return com.mancat.app.L.f("Continue: episode %s", p + 1);
+        if (p > 0 && (s.aired == 0 || p < s.aired) && (s.total == 0 || p < s.total)) return com.mancat.app.L.f("Continue: chapter %s", p + 1);
         Episode e = s.latest;
         return e != null ? e.labelWithTitle() : s.meta();
     }
@@ -673,7 +673,7 @@ final class HomePhone {
 
     private void freshRow(LinearLayout col, List<Show> list) {
         TextView head = Ui.text(a, 18, 500, Ui.WHITE);
-        head.setText(com.mancat.app.L.t("Latest episodes"));
+        head.setText(com.mancat.app.L.t("Latest chapters"));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-2, -2);
         hlp.setMargins(Ui.dp(a, 16), Ui.dp(a, 24), 0, Ui.dp(a, 12));
         col.addView(head, hlp);

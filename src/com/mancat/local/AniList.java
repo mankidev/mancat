@@ -23,6 +23,8 @@ final class AniList {
             + " relations { edges { relationType node { " + NODE + " } } }";
 
     static final String FORMATS = "format_in:[MANGA,ONE_SHOT],tag_not_in:[\"Boys' Love\"]";
+    static final String ONE_SHOT = "One-Shot";
+    private static final String ONE_SHOT_FORMATS = "format_in:[ONE_SHOT],tag_not_in:[\"Boys' Love\"]";
 
 
     static {
@@ -279,11 +281,12 @@ final class AniList {
             if ("Ecchi".equals(p)) ecchi = true;
         }
         String filter = adult ? "isAdult:true" : ecchi ? "isAdult:false,genre_not_in:[\"Hentai\"]" : "isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"]";
-        StringBuilder args = new StringBuilder("type:MANGA," + filter + "," + FORMATS + ",sort:" + order);
+        StringBuilder args = new StringBuilder("type:MANGA," + filter + "," + (parts.contains(ONE_SHOT) ? ONE_SHOT_FORMATS : FORMATS) + ",sort:" + order);
         JsonArray genres = new JsonArray();
         JsonArray tags = new JsonArray();
         String country = null;
         for (String p : parts) {
+            if (ONE_SHOT.equals(p)) continue;
             if (COUNTRY.containsKey(p)) country = COUNTRY.get(p);
             else if (GENRES.contains(p)) genres.add(p);
             else if (TAGS.containsKey(p)) tags.add(TAGS.get(p)[0]);
@@ -322,7 +325,8 @@ final class AniList {
         else order = "TRENDING_DESC";
         if (genre.contains("|")) return many(n, query, genre, order, head, vars);
         String filter = "Hentai".equals(genre) || ADULT.contains(genre) ? "isAdult:true" : "Ecchi".equals(genre) ? "isAdult:false,genre_not_in:[\"Hentai\"]" : !query.isEmpty() && genre.isEmpty() ? "" : "isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"]";
-        StringBuilder args = new StringBuilder("type:MANGA," + (filter.isEmpty() ? "" : filter + ",") + FORMATS + ",sort:" + order);
+        StringBuilder args = new StringBuilder("type:MANGA," + (filter.isEmpty() ? "" : filter + ",") + (ONE_SHOT.equals(genre) ? ONE_SHOT_FORMATS : FORMATS) + ",sort:" + order);
+        if (ONE_SHOT.equals(genre)) genre = "";
         if ("new".equals(sort) && query.isEmpty()) {
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT);
             long now = System.currentTimeMillis();

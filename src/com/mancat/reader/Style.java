@@ -134,6 +134,8 @@ public final class Style {
                 + "I'M HOME is BEN GELDİM, WELCOME BACK is HOŞ GELDİN, THANKS FOR THE FOOD is ELİNE SAĞLIK, EXCUSE ME is AFEDERSİN or PARDON, "
                 + "WHAT? is NE?, HUH? is HA?, OH... is HA... or AH..., HEY! is HEY! or BAKSANA!. "
                 + "Noble titles: COUNT is KONT, COUNTY is KONTLUK, MARQUIS is MARKİ, DUKE is DÜK, BARON is BARON, HIS MAJESTY is MAJESTELERİ, YOUR HIGHNESS is EKSELANSLARI, LORD before a name stays LORD. "
+                + "BROTHER, BIG BROTHER, BRO or ONII-SAN said to an older brother or an older boy is ABİ (ABİM, ABİCİM, ABİSİ), never AĞABEY. "
+                + "GRANDPA or GRANDFATHER is DEDE, GRANDMA or GRANDMOTHER is NİNE, never BÜYÜKBABA or BÜYÜKANNE. OLD MAN said to or about an old man is İHTİYAR, never YAŞLI ADAM. YOUNG MASTER is GENÇ EFENDİ. "
                 + "Never write Japanese honorifics like -SAMA unless the original text has them. Use one spelling for a title on the whole page. ";
     }
 }

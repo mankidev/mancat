@@ -105,7 +105,7 @@ public final class Alerts {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, com.mancat.app.L.t("New episodes"), NotificationManager.IMPORTANCE_DEFAULT));
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, com.mancat.app.L.t("New chapters"), NotificationManager.IMPORTANCE_DEFAULT));
         }
         Intent home = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         Intent page = new Intent(c, SeriesActivity.class).putExtra("id", s.id);
@@ -115,7 +115,7 @@ public final class Alerts {
         Notification.Builder b = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_bell)
                 .setContentTitle(quiet ? c.getString(R.string.app_name) : s.title)
-                .setContentText(L.f("Episode %s is out", episode))
+                .setContentText(L.f("Chapter %s is out", episode))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
         if (quiet) {

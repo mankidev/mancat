@@ -184,7 +184,7 @@ public final class Words {
             boolean up = Character.isUpperCase(b.charAt(0)) && (a.isEmpty() || Character.isUpperCase(a.charAt(a.length() - 1)));
             String whole = a + (up ? "I" : "i") + b;
             if (!has(r, whole.toLowerCase(Locale.ENGLISH))) continue;
-            if (Trace.active()) Trace.log("  harf düzeltmesi: %s -> %s", m.group(), whole);
+            if (Trace.active()) Trace.log("  letter fix: %s -> %s", m.group(), whole);
             out.append(text, at, m.start()).append(whole);
             at = m.end();
         }
@@ -196,7 +196,7 @@ public final class Words {
             String b = m.group(1);
             String whole = (Character.isUpperCase(b.charAt(0)) ? "C" : "c") + b;
             if (!has(r, whole.toLowerCase(Locale.ENGLISH))) continue;
-            if (Trace.active()) Trace.log("  harf düzeltmesi: %s -> %s", m.group(), whole);
+            if (Trace.active()) Trace.log("  letter fix: %s -> %s", m.group(), whole);
             out.append(text, at, m.start()).append(whole);
             at = m.end();
         }
@@ -310,11 +310,11 @@ public final class Words {
         text = misread(r, text);
         text = SLASH_I.matcher(text).replaceAll("$1I");
         String said = spoken(text);
-        if (!said.equals(text) && Trace.active()) Trace.log("  konuşma düzeltmesi: %s -> %s", text, said);
+        if (!said.equals(text) && Trace.active()) Trace.log("  speech fix: %s -> %s", text, said);
         text = said;
         String before = text;
         text = join(r, text);
-        if (!text.equals(before) && Trace.active()) Trace.log("  satır sonu birleştirme: %s -> %s", before, text);
+        if (!text.equals(before) && Trace.active()) Trace.log("  line break join: %s -> %s", before, text);
         StringBuilder out = new StringBuilder();
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Za-z0-9]+(?:'[A-Za-z]+)?").matcher(text);
         int at = 0;
@@ -331,7 +331,7 @@ public final class Words {
             if (!num && w.length() >= 4 && w.endsWith("I") && w.equals(w.toUpperCase(Locale.ENGLISH)) && !has(r, w.toLowerCase(Locale.ENGLISH)) && has(r, w.substring(0, w.length() - 1).toLowerCase(Locale.ENGLISH))
                     && m.end() + 1 < text.length() && text.charAt(m.end()) == ' ' && Character.isLetter(text.charAt(m.end() + 1)))
                 f = w.substring(0, w.length() - 1) + " I";
-            if (f != null && !f.equalsIgnoreCase(w) && Trace.active()) Trace.log("  sözlük düzeltmesi: %s -> %s", w, f);
+            if (f != null && !f.equalsIgnoreCase(w) && Trace.active()) Trace.log("  dictionary fix: %s -> %s", w, f);
             out.append(f == null ? w : f);
             at = m.end();
             boolean ing = f != null && f.length() == w.length() + 1 && f.toLowerCase(Locale.ENGLISH).equals(w.toLowerCase(Locale.ENGLISH) + "g");

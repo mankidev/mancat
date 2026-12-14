@@ -195,7 +195,7 @@ public final class Show {
         StringBuilder sb = new StringBuilder();
         int count = total > 0 ? total : aired;
         sb.append(kind());
-        if (count > 0) sb.append(", ").append(com.mancat.app.L.f("%s episodes", count));
+        if (count > 0) sb.append(", ").append(com.mancat.app.L.f("%s chapters", count));
         for (int i = 0; i < genres.size() && i < 2; i++) sb.append(sb.length() > 0 ? ", " : "").append(Genres.tr(genres.get(i)));
         return sb.toString();
     }
@@ -205,7 +205,7 @@ public final class Show {
         if (year > 0) sb.append(year);
         int count = total > 0 ? total : aired;
         sb.append(sb.length() > 0 ? ", " : "").append(kind());
-        if (count > 0) sb.append(sb.length() > 0 ? ", " : "").append(com.mancat.app.L.f("%s episodes", count));
+        if (count > 0) sb.append(sb.length() > 0 ? ", " : "").append(com.mancat.app.L.f("%s chapters", count));
         if (!genres.isEmpty()) sb.append(sb.length() > 0 ? ", " : "").append(Genres.tr(genres.get(0)));
         return sb.toString();
     }
@@ -225,6 +225,7 @@ public final class Show {
         public final List<Show> more = new ArrayList<>();
 
         public volatile boolean later;
+        public volatile String similarTrace;
 
         public synchronized void fill(List<Show> near, List<Show> wide) {
             if (!later) return;
@@ -235,6 +236,7 @@ public final class Show {
 
         Info(JsonObject o) {
             later = o.getBoolean("later", false);
+            similarTrace = o.getString("similarTrace", null);
             JsonArray extra = o.getArray("more");
             if (extra != null) for (int i = 0; i < extra.size(); i++) {
                 try {

@@ -17,6 +17,7 @@ import java.util.Map;
 final class Similar {
 
     private static volatile Similar current;
+    private static volatile Similar co;
     private static final long CHECK = 24 * 3600L * 1000;
 
     private final byte[] body;
@@ -38,48 +39,66 @@ final class Similar {
         return current;
     }
 
+    static Similar coread() {
+        return co;
+    }
+
     static int version() {
         Similar s = current;
-        return s == null ? 0 : s.stamp;
+        Similar c = co;
+        return 31 * (s == null ? 0 : s.stamp) + (c == null ? 0 : c.stamp);
     }
 
     static void init(Context c, java.util.concurrent.ExecutorService pool) {
         Context app = c.getApplicationContext();
-        pool.execute(() -> {
-            File bin = new File(app.getFilesDir(), "similar.bin");
-            File sha = new File(app.getFilesDir(), "similar.sha");
-            String known = null;
-            try {
-                if (bin.exists() && sha.exists()) {
-                    current = parse(gunzip(Files.readAllBytes(bin.toPath())));
-                    known = new String(Files.readAllBytes(sha.toPath()), StandardCharsets.UTF_8).trim();
-                }
+        pool.execute(() -> load(app, "similar", "checked"));
+        pool.execute(() -> load(app, "coread", "checked_coread"));
+    }
+
+    private static Similar slot(String name) {
+        return "coread".equals(name) ? co : current;
+    }
+
+    private static void put(String name, Similar s) {
+        if ("coread".equals(name)) co = s;
+        else current = s;
+    }
+
+    private static void load(Context app, String name, String checkedKey) {
+        File bin = new File(app.getFilesDir(), name + ".bin");
+        File sha = new File(app.getFilesDir(), name + ".sha");
+        String known = null;
+        try {
+            if (bin.exists() && sha.exists()) {
+                put(name, parse(gunzip(Files.readAllBytes(bin.toPath()))));
+                known = new String(Files.readAllBytes(sha.toPath()), StandardCharsets.UTF_8).trim();
+            }
+        } catch (Exception ignored) {
+        }
+        if (slot(name) == null) {
+            try (InputStream b = app.getAssets().open(name + ".bin"); InputStream h = app.getAssets().open(name + ".sha")) {
+                put(name, parse(gunzip(read(b))));
+                known = new String(read(h), StandardCharsets.UTF_8).trim();
             } catch (Exception ignored) {
             }
-            if (current == null) {
-                try (InputStream b = app.getAssets().open("similar.bin"); InputStream h = app.getAssets().open("similar.sha")) {
-                    current = parse(gunzip(read(b)));
-                    known = new String(read(h), StandardCharsets.UTF_8).trim();
-                } catch (Exception ignored) {
-                }
-            }
-            android.content.SharedPreferences sp = app.getSharedPreferences("similar", Context.MODE_PRIVATE);
-            if (System.currentTimeMillis() - sp.getLong("checked", 0) < CHECK) return;
-            sp.edit().putLong("checked", System.currentTimeMillis()).apply();
-            try {
-                String h = com.mancat.net.Http.getText(REMOTE + "similar.sha").trim();
-                if (current != null && h.equals(known)) return;
-                byte[] data = com.mancat.net.Http.get(REMOTE + "similar.bin");
-                if (!h.equals(hex(java.security.MessageDigest.getInstance("SHA-256").digest(data)))) return;
-                Similar fresh = parse(gunzip(data));
-                if (current != null && fresh.stamp <= current.stamp) return;
-                Files.write(new File(bin.getPath() + ".tmp").toPath(), data);
-                Files.write(sha.toPath(), h.getBytes(StandardCharsets.UTF_8));
-                new File(bin.getPath() + ".tmp").renameTo(bin);
-                current = fresh;
-            } catch (Exception ignored) {
-            }
-        });
+        }
+        android.content.SharedPreferences sp = app.getSharedPreferences("similar", Context.MODE_PRIVATE);
+        if (System.currentTimeMillis() - sp.getLong(checkedKey, 0) < CHECK) return;
+        sp.edit().putLong(checkedKey, System.currentTimeMillis()).apply();
+        try {
+            String h = com.mancat.net.Http.getText(REMOTE + name + ".sha").trim();
+            Similar now = slot(name);
+            if (now != null && h.equals(known)) return;
+            byte[] data = com.mancat.net.Http.get(REMOTE + name + ".bin");
+            if (!h.equals(hex(java.security.MessageDigest.getInstance("SHA-256").digest(data)))) return;
+            Similar fresh = parse(gunzip(data));
+            if (now != null && fresh.stamp <= now.stamp) return;
+            Files.write(new File(bin.getPath() + ".tmp").toPath(), data);
+            Files.write(sha.toPath(), h.getBytes(StandardCharsets.UTF_8));
+            new File(bin.getPath() + ".tmp").renameTo(bin);
+            put(name, fresh);
+        } catch (Exception ignored) {
+        }
     }
 
     private static final String REMOTE = "https://raw.githubusercontent.com/mankidev/mancat/main/assets/";

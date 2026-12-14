@@ -40,7 +40,7 @@ public final class Trace {
         synchronized void add(String s) {
             if (lines.size() > LINES) return;
             if (lines.size() == LINES) {
-                lines.add("... (kayıt sınırı doldu)");
+                lines.add("... (log limit reached)");
                 return;
             }
             lines.add(String.format(Locale.ROOT, "%6dms %s", SystemClock.elapsedRealtime() - start, s));
@@ -67,7 +67,7 @@ public final class Trace {
         synchronized (b) {
             b.runs++;
             b.start = SystemClock.elapsedRealtime();
-            if (b.runs > 1) b.lines.add("------ deneme " + b.runs + " ------");
+            if (b.runs > 1) b.lines.add("------ attempt " + b.runs + " ------");
         }
         return b;
     }
@@ -116,7 +116,7 @@ public final class Trace {
     public static void paste(String key, String saved) {
         Book b = find(key);
         if (b == null || saved == null || saved.isEmpty()) return;
-        b.raw("  >> önbellekteki çevirinin ilk kaydı:");
+        b.raw("  >> first log of the cached translation:");
         for (String l : saved.split("\n")) b.raw("  | " + l);
     }
 

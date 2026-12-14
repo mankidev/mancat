@@ -25,7 +25,7 @@ final class Stacks {
     Stacks(SeriesActivity a, Show show) {
         this(a);
         int id = show.id;
-        SeriesActivity.FRONT.execute(() -> {
+        Runnable go = () -> SeriesActivity.FRONT.execute(() -> {
             boolean[] later = {false};
             List<Api.Stack> got;
             try {
@@ -48,6 +48,26 @@ final class Stacks {
                 if (!a.isFinishing()) show(all);
             });
         });
+        if (!com.mancat.app.Data.saving()) {
+            go.run();
+            return;
+        }
+        android.view.ViewTreeObserver.OnPreDrawListener[] hold = new android.view.ViewTreeObserver.OnPreDrawListener[1];
+        hold[0] = () -> {
+            if (onScreen(box)) {
+                box.getViewTreeObserver().removeOnPreDrawListener(hold[0]);
+                go.run();
+            }
+            return true;
+        };
+        box.getViewTreeObserver().addOnPreDrawListener(hold[0]);
+    }
+
+    private static boolean onScreen(View v) {
+        if (!v.isAttachedToWindow() || !v.isShown()) return false;
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        return at[1] < v.getResources().getDisplayMetrics().heightPixels;
     }
 
     Stacks(android.app.Activity a) {

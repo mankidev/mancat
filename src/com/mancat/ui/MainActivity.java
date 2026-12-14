@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
 
     static final ExecutorService IO = Executors.newFixedThreadPool(3, com.mancat.app.Pools.low("home-io"));
     private static final ExecutorService DISCOVER = Executors.newSingleThreadExecutor(com.mancat.app.Pools.low("discover"));
+    private static final ExecutorService DISCOVER_REST = Executors.newCachedThreadPool(com.mancat.app.Pools.low("discover-rest"));
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private FrameLayout page;
@@ -73,6 +74,8 @@ public final class MainActivity extends Activity {
         String q = intent.getStringExtra("query");
         String g = intent.getStringExtra("genre");
         if ((g == null || g.isEmpty()) && (q == null || q.isEmpty())) return;
+        backSeries = intent.getIntExtra("from", 0);
+        backTab = tab;
         discoverGenre = q != null && !q.isEmpty() ? "" : g;
         discoverQuery = q != null && !q.isEmpty() ? q : "";
         discoverCommit = discoverQuery;
@@ -283,7 +286,7 @@ public final class MainActivity extends Activity {
             main.post(() -> {
                 if (isFinishing()) return;
                 if (sameShows(all, list)) {
-                    com.mancat.app.AppLog.add("ana sayfa: aynı liste, yeniden çizilmedi");
+                    com.mancat.app.AppLog.add("home: same list, not redrawn");
                     return;
                 }
                 all = list;
@@ -789,6 +792,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectTab(int index) {
+        backSeries = 0;
         if (index == tab) return;
         tab = index;
         if (secretOpen) {
@@ -800,8 +804,19 @@ public final class MainActivity extends Activity {
         if (t != null) t.post(t::requestFocus);
     }
 
+    private int backSeries;
+    private int backTab;
+
     @Override
     public void onBackPressed() {
+        if (backSeries != 0 && tab == 1) {
+            int id = backSeries;
+            int to = backTab;
+            backSeries = 0;
+            selectTab(to);
+            SeriesActivity.open(this, id);
+            return;
+        }
         if (secretOpen && tab == 2) {
             View v = tabViews.get(2);
             if (v instanceof Pinch) ((Pinch) v).swap();
@@ -1428,6 +1443,11 @@ public final class MainActivity extends Activity {
                         main.postDelayed(searchWarm, 500);
                     }
                     addGrid(discoverGrid, list);
+                    if (got.later) {
+                        discoverNote.setText("");
+                        siteRest(scroll, target, page, q, genre, got.next);
+                        return;
+                    }
                     discoverSpin.setVisibility(View.GONE);
                     discoverNote.setText(discoverGrid.getChildCount() == 0 ? com.mancat.app.L.t("No results") : "");
                     discoverBusy = false;
@@ -1451,6 +1471,34 @@ public final class MainActivity extends Activity {
                     discoverNote.setText(com.mancat.app.L.t("Could not load, scroll again"));
                 });
             }
+        });
+    }
+
+    private void siteRest(ScrollView scroll, LinearLayout target, int page, String q, String genre, boolean aniNext) {
+        DISCOVER_REST.execute(() -> {
+            com.mancat.api.Api.Page rest;
+            try {
+                rest = App.api().browseRest(page, q, genre);
+            } catch (Exception e) {
+                rest = null;
+            }
+            com.mancat.api.Api.Page got = rest;
+            if (got != null) for (Show s : got.shows) SeriesActivity.PREVIEW.put(s.id, s);
+            main.post(() -> {
+                if (isFinishing() || target != discoverGrid || !q.equals(discoverQuery) || !genre.equals(discoverGenre)) return;
+                if (got != null) {
+                    discoverNext = aniNext || got.next;
+                    addGrid(discoverGrid, visible(got.shows));
+                }
+                discoverSpin.setVisibility(View.GONE);
+                discoverNote.setText(discoverGrid.getChildCount() == 0 ? com.mancat.app.L.t("No results") : "");
+                discoverBusy = false;
+                if (page < 4) scroll.postDelayed(() -> {
+                    View c = scroll.getChildAt(0);
+                    if (c == null || !scroll.isShown() || scroll.getHeight() == 0 || tab != 1) return;
+                    if (c.getBottom() < scroll.getHeight() + Ui.dp(this, 1800)) loadDiscover(scroll);
+                }, 300);
+            });
         });
     }
 

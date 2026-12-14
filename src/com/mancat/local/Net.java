@@ -106,7 +106,7 @@ final class Net {
         String left = c.getHeaderField("X-RateLimit-Remaining");
         String limit = c.getHeaderField("X-RateLimit-Limit");
         String after = c.getHeaderField("Retry-After");
-        return " [kalan " + left + "/" + limit + (after == null ? "" : ", bekle " + after + " sn") + "]";
+        return " [left " + left + "/" + limit + (after == null ? "" : ", wait " + after + " s") + "]";
     }
 
     private static String query(Object body) {

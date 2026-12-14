@@ -139,7 +139,7 @@ public final class Json {
 
         Object readValue() {
             skipWhitespace();
-            if (i >= s.length()) throw new IllegalStateException("bos");
+            if (i >= s.length()) throw new IllegalStateException("empty");
             char c = s.charAt(i);
             switch (c) {
                 case '{':
@@ -163,7 +163,7 @@ public final class Json {
         }
 
         private void expect(String word) {
-            if (!s.startsWith(word, i)) throw new IllegalStateException("beklenen: " + word);
+            if (!s.startsWith(word, i)) throw new IllegalStateException("expected: " + word);
             i += word.length();
         }
 
@@ -179,14 +179,14 @@ public final class Json {
                 skipWhitespace();
                 String key = readString();
                 skipWhitespace();
-                if (i >= s.length() || s.charAt(i) != ':') throw new IllegalStateException("':' yok");
+                if (i >= s.length() || s.charAt(i) != ':') throw new IllegalStateException("missing ':'");
                 i++;
                 map.put(key, readValue());
                 skipWhitespace();
                 if (i >= s.length()) break;
                 char c = s.charAt(i++);
                 if (c == '}') return map;
-                if (c != ',') throw new IllegalStateException("',' yok");
+                if (c != ',') throw new IllegalStateException("missing ','");
             }
             return map;
         }
@@ -205,13 +205,13 @@ public final class Json {
                 if (i >= s.length()) break;
                 char c = s.charAt(i++);
                 if (c == ']') return list;
-                if (c != ',') throw new IllegalStateException("',' yok");
+                if (c != ',') throw new IllegalStateException("missing ','");
             }
             return list;
         }
 
         private String readString() {
-            if (s.charAt(i) != '"') throw new IllegalStateException("'\"' yok");
+            if (s.charAt(i) != '"') throw new IllegalStateException("missing '\"'");
             i++;
             StringBuilder sb = new StringBuilder();
             while (i < s.length()) {

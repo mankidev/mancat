@@ -303,6 +303,14 @@ public final class Catalog {
         return out;
     }
 
+    private List<int[]> coNeighbours(int id, Set<Integer> skip) {
+        List<int[]> out = new ArrayList<>();
+        Similar co = Similar.coread();
+        if (co == null || id <= 0) return out;
+        for (int[] e : co.near(id)) if (e[0] > 0 && e[0] != id && !skip.contains(e[0])) out.add(e);
+        return out;
+    }
+
     private JsonArray cards(List<Integer> ids) {
         Map<Integer, JsonObject> media = new HashMap<>();
         List<Integer> al = new ArrayList<>();
@@ -333,20 +341,68 @@ public final class Catalog {
         return out;
     }
 
-    private JsonArray mdOnly(Future<JsonArray> found, Set<Integer> have, int most) {
+    private JsonArray mdOnly(Future<JsonArray> found, Set<Integer> have, int most, boolean linked) {
         JsonArray out = new JsonArray();
         try {
             for (Object md : found.get(30, java.util.concurrent.TimeUnit.SECONDS)) {
                 if (out.size() >= most) break;
-                if (MangaDex.anilistOf(md) > 0) continue;
-                JsonObject m = adopt(md);
-                int id = J.i(m, "id", 0);
+                if (MangaDex.anilistOf(md) > 0 && !linked) continue;
+                JsonObject c = mdCard(md);
+                int id = J.i(c, "id", 0);
                 if (have.contains(id)) continue;
-                out.add(card(m));
+                have.add(id);
+                out.add(c);
             }
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    private JsonObject mdCard(Object md) {
+        int al = MangaDex.anilistOf(md);
+        JsonObject m = al > 0 ? cachedMedia(al, 0) : null;
+        if (m == null) m = al > 0 ? MangaDex.toMedia(md, al) : adopt(md);
+        return card(m);
+    }
+
+    private JsonObject mdBrowse(int page, String genre, String key) {
+        List<String> names = new ArrayList<>();
+        String lang = null;
+        for (String p : genre.split("\\|")) {
+            p = p.trim();
+            if (p.isEmpty()) continue;
+            if (p.startsWith("staff:") || "Ecchi".equals(p) || "Hentai".equals(p)) return null;
+            String c = AniList.COUNTRY.get(p);
+            if (c != null) {
+                lang = c.equals("JP") ? "ja" : c.equals("KR") ? "ko" : "zh";
+                continue;
+            }
+            if (AniList.ONE_SHOT.equals(p)) {
+                names.add("Oneshot");
+                continue;
+            }
+            String[] t = AniList.TAGS.get(p);
+            names.add(t != null ? t[0] : p);
+        }
+        boolean adult = com.mancat.app.App.prefs().mature();
+        boolean[] more = {false};
+        JsonArray got;
+        try {
+            got = MangaDex.byTags(store, names, lang, page, adult, more);
+        } catch (Exception e) {
+            return null;
+        }
+        if (got == null || got.isEmpty()) return null;
+        JsonArray out = new JsonArray();
+        Set<Integer> have = new HashSet<>();
+        for (Object md : got) {
+            JsonObject c = mdCard(md);
+            if (!adult && J.b(c, "mature")) continue;
+            if (have.add(J.i(c, "id", 0))) out.add(c);
+        }
+        JsonObject rec = J.obj("shows", out, "next", more[0], "page", page, "partial", true);
+        store.put(key, rec);
+        return rec;
     }
 
     private JsonObject media(int id) throws IOException {
@@ -566,6 +622,8 @@ public final class Catalog {
         }
         String asked = genre.isEmpty() ? genreOf(query) : null;
         if (asked != null) return urgently(() -> browseAny(page, "", asked, sort.isEmpty() ? "popular" : sort, front));
+        String tag = genre.isEmpty() && !query.contains(",") ? tagOf(query) : null;
+        if (tag != null) return urgently(() -> browseAny(page, "", tag, sort.isEmpty() ? "popular" : sort, front));
         if (genre.isEmpty() && query.contains(",")) {
             List<String> picked = new ArrayList<>();
             StringBuilder rest = new StringBuilder();
@@ -585,7 +643,42 @@ public final class Catalog {
                 return urgently(() -> browseAny(page, text, many, order, front));
             }
         }
+        if (front && page == 1 && !query.trim().isEmpty() && genre.isEmpty()) {
+            QUICK.set(true);
+            try {
+                return urgently(() -> browseAny(page, query, genre, sort, front));
+            } finally {
+                QUICK.remove();
+            }
+        }
         return query.trim().isEmpty() && !front ? browseAny(page, query, genre, sort, false) : urgently(() -> browseAny(page, query, genre, sort, front));
+    }
+
+    private static final ThreadLocal<Boolean> QUICK = new ThreadLocal<>();
+    private final Map<String, Object[]> siteLater = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public JsonObject browseRest(int page, String query, String genre, String sort) throws Exception {
+        String key = browseKey(page, query, genre, sort);
+        Object[] p = siteLater.remove(key);
+        if (p == null) return J.obj("shows", new JsonArray(), "next", false);
+        return urgently(() -> {
+            @SuppressWarnings("unchecked") Future<JsonObject> found = (Future<JsonObject>) p[0];
+            JsonArray quick = (JsonArray) p[2];
+            boolean[] partial = {(Boolean) p[4]};
+            boolean[] more = {false};
+            JsonArray base = new JsonArray();
+            base.addAll(quick);
+            JsonArray full = siteMerge(base, found, (Long) p[1], (Boolean) p[3], partial, more);
+            Set<Integer> had = new HashSet<>();
+            for (Object o : quick) had.add(J.i(o, "id", 0));
+            JsonArray added = new JsonArray();
+            for (Object o : full) if (!had.contains(J.i(o, "id", 0))) added.add(o);
+            boolean next = (Boolean) p[5] || more[0];
+            JsonObject rec = J.obj("shows", full, "next", next, "page", page);
+            if (partial[0]) rec.put("partial", true);
+            store.put(key, rec);
+            return J.obj("shows", added, "next", next);
+        });
     }
 
     private static final Map<String, String> GENRE_WORDS = new HashMap<>();
@@ -613,7 +706,8 @@ public final class Catalog {
                 {"Samurai", "samurai"}, {"Ninja", "ninja"}, {"Demons", "demons", "demon"},
                 {"Space", "space"}, {"Post-Apocalyptic", "postapocalyptic"},
                 {"Dungeon", "dungeon"}, {"Tragedy", "tragedy"},
-                {"Reincarnation", "reincarnation"}, {"Murim", "murim"}, {"Cultivation", "cultivation"}
+                {"Reincarnation", "reincarnation"}, {"Murim", "murim"}, {"Cultivation", "cultivation"},
+                {"One-Shot", "oneshot"}
         };
         for (String[] w : words) for (int i = 1; i < w.length; i++) GENRE_WORDS.put(w[i], w[0]);
         for (String t : AniList.ADULT) GENRE_WORDS.put(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", ""), t);
@@ -900,7 +994,7 @@ public final class Catalog {
     private JsonObject browseNow(int page, String query, String genre, String sort, String key) throws Exception {
         if ("mdnew".equals(sort)) return mdFresh(page, key);
         boolean mu = query.isEmpty() && !genre.isEmpty() && !genre.startsWith("staff:") && !genre.contains("|") && !AniList.GENRES.contains(genre)
-                && !AniList.COUNTRY.containsKey(genre) && !AniList.TAGS.containsKey(genre);
+                && !AniList.COUNTRY.containsKey(genre) && !AniList.TAGS.containsKey(genre) && !AniList.ONE_SHOT.equals(genre);
         boolean searching = !query.isEmpty() && page == 1;
         boolean adult = com.mancat.app.App.prefs().mature();
         Future<JsonArray> mdFound = searching ? front.submit(Net.carry(() -> MangaDex.search(store, query, adult, 20))) : null;
@@ -918,21 +1012,32 @@ public final class Catalog {
         try {
             res = AniList.browse(page, query, genre, sort);
         } catch (IOException e) {
-            if (!mu && !searching) throw e;
+            if (!mu && !searching) {
+                JsonObject alt = query.isEmpty() ? mdBrowse(page, genre, key) : null;
+                if (alt != null) return alt;
+                throw e;
+            }
             if (searching) aniFail = e;
             res = new JsonObject();
         }
         if (mu && J.a(res, "media").isEmpty()) return muBrowse(page, genre, key);
         JsonArray out = cardsOf(res);
         if (!query.isEmpty() && page == 1) out = exactFirst(out, query);
-        if (!query.isEmpty() && page == 1 && out.size() < 3) fuzzy(mdIds, out);
+        if (!query.isEmpty() && page == 1 && out.size() < 3 && aniFail == null) fuzzy(mdIds, out);
         if (!query.isEmpty() && page == 1) {
             Set<Integer> have = new HashSet<>();
             for (Object o : out) have.add(J.i(o, "id", 0));
-            out.addAll(mdOnly(mdFound, have, 12));
+            out.addAll(mdOnly(mdFound, have, aniFail != null ? 20 : 12, aniFail != null));
             if (out.size() < 8) out.addAll(muOnly(query, out, 6));
         }
         boolean[] more = {false};
+        if (aniFail != null && !out.isEmpty()) partial[0] = true;
+        if (Boolean.TRUE.equals(QUICK.get()) && siteFound != null && !out.isEmpty()) {
+            if (siteLater.size() > 6) siteLater.clear();
+            boolean aniNext = J.b(J.o(res, "pageInfo"), "hasNextPage");
+            siteLater.put(key, new Object[]{siteFound, siteUntil + 4000, out, plain || tagText != null, partial[0], aniNext});
+            return J.obj("shows", out, "next", aniNext, "page", page, "later", true);
+        }
         out = siteMerge(out, siteFound, siteUntil + 4000, plain || tagText != null, partial, more);
         if (aniFail != null) {
             if (out.isEmpty()) throw aniFail;
@@ -1179,7 +1284,7 @@ public final class Catalog {
             Map<String, Future<Integer>> jobs = new LinkedHashMap<>();
             for (String k : part) {
                 com.mancat.engine.source.Manga m = (com.mancat.engine.source.Manga) byKey.get(k)[1];
-                jobs.put(k, inner.submit(() -> mdResolve(k, m)));
+                jobs.put(k, inner.submit(Net.carry(() -> mdResolve(k, m))));
             }
             boolean miss = false;
             for (Map.Entry<String, Future<Integer>> e : jobs.entrySet()) {
@@ -1227,11 +1332,11 @@ public final class Catalog {
                 }
                 com.mancat.engine.source.MangaSource src = com.mancat.app.Sources.get(info.id);
                 if (src == null) continue;
-                details.put(e.getKey(), sites.submit(() -> {
+                details.put(e.getKey(), sites.submit(Net.carry(() -> {
                     com.mancat.engine.source.Manga full = siteDetails(info, src, m);
                     if (full == null || com.mancat.engine.source.ContentFilter.blocked(full)) return null;
                     return adoptSite(info, full);
-                }));
+                })));
                 order.add(e.getKey());
             }
         }
@@ -1407,6 +1512,73 @@ public final class Catalog {
         return a;
     }
 
+    private JsonArray tagCollection() {
+        Object hit = store.get("tagcol1", 30L * 86400);
+        if (hit instanceof JsonArray) return (JsonArray) hit;
+        try {
+            JsonArray all = J.a(AniList.query("{MediaTagCollection{name description category isAdult}}", new JsonObject()), "MediaTagCollection");
+            if (!all.isEmpty()) store.put("tagcol1", all);
+            return all;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String flatTag(String s) {
+        return s == null ? "" : s.toLowerCase(java.util.Locale.ROOT)
+                .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g').replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+                .replaceAll("[^a-z0-9]", "");
+    }
+
+    private String tagOf(String query) {
+        String q = flatTag(query);
+        if (q.length() < 4) return null;
+        JsonArray all = tagCollection();
+        if (all == null) return null;
+        boolean mature = com.mancat.app.App.prefs().mature();
+        for (Object t : all) {
+            String name = J.s(t, "name");
+            if (name == null || !q.equals(flatTag(name))) continue;
+            if (J.b(t, "isAdult") && !mature) return null;
+            if ("Boys' Love".equals(name)) return null;
+            return name;
+        }
+        return null;
+    }
+
+    public JsonObject tagInfo(String name) {
+        String en = TagInfo.text(name);
+        String category = null;
+        if (en == null) {
+            JsonArray all = tagCollection();
+            if (all != null) for (Object t : all) {
+                if (!name.equalsIgnoreCase(J.s(t, "name"))) continue;
+                en = J.s(t, "description");
+                category = J.s(t, "category");
+                break;
+            }
+        }
+        String text = en == null ? "" : en.trim();
+        if (!text.isEmpty() && !"en".equals(Community.lang)) {
+            String mine = com.mancat.app.L.t(text);
+            if (!mine.equals(text)) text = mine;
+            else {
+                String key = "tagdesc1:" + Community.lang + ":" + name;
+                Object hit = store.get(key, 90L * 86400);
+                if (hit instanceof String) text = (String) hit;
+                else try {
+                    List<String> got = Translate.google(java.util.Collections.singletonList(text), "en", Community.lang);
+                    if (got != null && got.size() == 1 && got.get(0) != null && !got.get(0).isEmpty()) {
+                        text = got.get(0);
+                        store.put(key, text);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return J.obj("description", text, "icon", TagInfo.icon(name, category));
+    }
+
     public JsonObject labels(JsonArray names) {
         JsonArray out = new JsonArray();
         if ("en".equals(Community.lang)) {
@@ -1477,7 +1649,7 @@ public final class Catalog {
             if (out.size() < 3) fuzzy(mdIds, out);
             Set<Integer> have = new HashSet<>();
             for (Object o : out) have.add(J.i(o, "id", 0));
-            out.addAll(mdOnly(mdFound, have, 4));
+            out.addAll(mdOnly(mdFound, have, 4, false));
             if (out.size() < 4) out.addAll(muOnly(q, out, 3));
             JsonObject rec = J.obj("shows", out);
             store.put(key, rec);
@@ -2418,14 +2590,18 @@ public final class Catalog {
     }
 
     private String similarKey(int id) {
-        return (siteOf(id) != null ? "ssim2:" : "sim6:") + Similar.version() + ":" + (com.mancat.app.App.prefs().mature() ? 1 : 0) + ":" + id;
+        return (siteOf(id) != null ? "ssim2:" : "sim7:") + Similar.version() + ":" + (com.mancat.app.App.prefs().mature() ? 1 : 0) + ":" + id;
     }
 
     private JsonObject withSimilar(int id, JsonObject info) {
         Object hit = store.get(similarKey(id), 86400);
+        if (hit instanceof JsonObject && J.b(hit, "partial") && store.get(similarKey(id), 600) == null) hit = null;
         if (hit instanceof JsonObject) {
             info.put("similar", J.a(hit, "similar"));
             info.put("more", J.a(hit, "more"));
+            long made = J.n(hit, "made") == null ? 0 : J.n(hit, "made").longValue();
+            String age = made > 0 ? " made " + (System.currentTimeMillis() - made) / 1000 + " s ago" : "";
+            info.put("similarTrace", "with series info, from cache" + age + "\n" + J.s(hit, "trace", "no earlier trace"));
         } else {
             info.put("similar", new JsonArray());
             info.put("more", new JsonArray());
@@ -2680,11 +2856,24 @@ public final class Catalog {
             return out;
         }));
         Map<Integer, Double> mu = new HashMap<>();
-        int k = 0;
+        List<Future<Integer>> picks = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
         for (Object[] r : Community.mangaUpdates(store, MangaDex.link(md, "mu"))) {
-            if (k++ >= 6) break;
-            int rid = mdMatch((String) r[0]);
-            if (rid != 0 && !family.contains(rid)) mu.merge(rid, 0.25 * Community.votes((Integer) r[1], 30), Double::sum);
+            if (picks.size() >= 6) break;
+            String title = (String) r[0];
+            picks.add(inner.submit(Net.carry(() -> mdMatch(title))));
+            counts.add((Integer) r[1]);
+        }
+        long until = System.currentTimeMillis() + 10000;
+        for (int i = 0; i < picks.size(); i++) {
+            int rid;
+            try {
+                rid = picks.get(i).get(Math.max(1, until - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception e) {
+                picks.get(i).cancel(true);
+                continue;
+            }
+            if (rid != 0 && !family.contains(rid)) mu.merge(rid, 0.25 * Community.votes(counts.get(i), 30), Double::sum);
         }
         List<Integer> by = new ArrayList<>();
         try {
@@ -2707,10 +2896,61 @@ public final class Catalog {
         }
     }
 
+    private static <T> T finished(Future<T> f) throws Exception {
+        try {
+            return f.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof Exception) throw (Exception) c;
+            throw e;
+        }
+    }
+
+    private final Map<Integer, StringBuilder> notes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void note(int id, String text) {
+        StringBuilder b = notes.get(id);
+        if (b != null) synchronized (b) {
+            b.append(b.length() == 0 ? "" : "; ").append(text);
+        }
+    }
+
     private JsonObject similarNow(int id) throws Exception {
         Object hit = store.get(similarKey(id), 86400);
-        if (hit instanceof JsonObject) return (JsonObject) hit;
-        JsonObject d = details(id);
+        if (hit instanceof JsonObject && J.b(hit, "partial") && store.get(similarKey(id), 600) == null) hit = null;
+        if (hit instanceof JsonObject) {
+            JsonObject out = new JsonObject((JsonObject) hit);
+            long made = J.n(out, "made") == null ? 0 : J.n(out, "made").longValue();
+            String age = made > 0 ? " made " + (System.currentTimeMillis() - made) / 1000 + " s ago" : "";
+            out.put("trace", "from cache" + age + "\n" + J.s(out, "trace", "no earlier trace"));
+            return out;
+        }
+        long began = System.currentTimeMillis();
+        notes.put(id, new StringBuilder());
+        JsonObject rec;
+        String path;
+        try {
+            rec = similarMade(id);
+        } finally {
+            StringBuilder b = notes.remove(id);
+            path = b == null || b.length() == 0 ? "no notes" : b.toString();
+        }
+        JsonArray list = J.a(rec, "similar");
+        StringBuilder t = new StringBuilder(path).append("\n").append(System.currentTimeMillis() - began).append(" ms, ").append(list.size()).append(" shown");
+        for (int i = 0; i < Math.min(10, list.size()); i++) {
+            Object o = list.get(i);
+            t.append("\n  ").append(i + 1).append(". [").append(J.i(o, "id", 0) < 0 ? "site" : "anilist").append("] ").append(J.s(o, "title"));
+        }
+        JsonObject out = new JsonObject(rec);
+        out.put("trace", t.toString());
+        out.put("made", System.currentTimeMillis());
+        if (store.get(similarKey(id), 86400) instanceof JsonObject) store.put(similarKey(id), out);
+        return out;
+    }
+
+    private JsonObject similarMade(int id) throws Exception {
+        long t0 = System.currentTimeMillis();
+        Future<JsonObject> detF = inner.submit(Net.carry(() -> details(id)));
         boolean failed = false;
         JsonObject self = cachedMedia(id, 0);
         boolean ecchi = self != null && AniList.hasGenre(self, "Ecchi");
@@ -2722,7 +2962,21 @@ public final class Catalog {
             JsonObject n = J.oe(e, "node");
             if ("MANGA".equals(J.s(n, "type"))) family.add(J.i(n, "id", 0));
         }
+        Future<Map<Integer, Integer>> malF = null;
+        Future<List<Object[]>> nearF = null;
+        Future<Object[]> mdF = null;
+        if (self != null && !lewd(self)) {
+            JsonObject early = self;
+            int earlyMal = J.i(self, "idMal", 0);
+            if (earlyMal > 0) malF = inner.submit(Net.carry(() -> malToAniList(Community.mal(store, earlyMal))));
+            nearF = inner.submit(Net.carry(() -> mdNeighbours(id, false, family)));
+            mdF = inner.submit(Net.carry(() -> mdVotes(id, early, family)));
+            note(id, "started early");
+        }
+        JsonObject d = finished(detF);
+        note(id, "details " + (System.currentTimeMillis() - t0) + " ms");
         if (lewd(self) && siteOf(id) != null) {
+            note(id, "adult, opened from site");
             JsonArray doujin = siteAlike(id, self);
             if (doujin.size() >= 4) {
                 JsonObject rec = J.obj("similar", doujin, "more", new JsonArray());
@@ -2731,7 +2985,24 @@ public final class Catalog {
             }
         }
         if (lewd(self)) {
-            JsonArray lewd = adultAlike(self, family);
+            note(id, "adult, " + J.s(self, "countryOfOrigin", "?") + (siteOf(id) == null && "JP".equals(J.s(self, "countryOfOrigin")) ? ", site search on" : ", site search off"));
+            JsonObject me = self;
+            JsonObject det = d;
+            Future<JsonArray> twinF = siteOf(id) == null && "JP".equals(J.s(self, "countryOfOrigin")) ? front.submit(Net.carry(() -> siteTwinAlike(me, det))) : null;
+            JsonArray lewd = adultAlike(self, family, d);
+            note(id, "anilist " + lewd.size());
+            if (twinF != null) {
+                try {
+                    JsonArray fromSites = twinF.get(25, java.util.concurrent.TimeUnit.SECONDS);
+                    note(id, "sites " + fromSites.size());
+                    lewd = blend(fromSites, lewd);
+                } catch (Exception e) {
+                    note(id, "sites failed: " + e);
+                    twinF.cancel(true);
+                }
+            }
+            lewd = lewdPersonal(self, notSelf(self, lewd));
+            note(id, "after merge " + lewd.size());
             if (lewd.size() >= 4) {
                 JsonObject rec = J.obj("similar", lewd, "more", new JsonArray());
                 store.put(similarKey(id), rec);
@@ -2755,26 +3026,48 @@ public final class Catalog {
         if (malId == 0 && self != null) malId = J.i(self, "idMal", 0);
         int mal = malId;
         JsonObject selfMedia = self;
-        Future<Map<Integer, Integer>> malF = inner.submit(Net.carry(() -> malToAniList(Community.mal(store, mal))));
-        Future<List<Object[]>> nearF = inner.submit(Net.carry(() -> mdNeighbours(id, false, family)));
-        Future<Object[]> mdF = inner.submit(Net.carry(() -> mdVotes(id, selfMedia, family)));
+        if (malF == null) malF = inner.submit(Net.carry(() -> malToAniList(Community.mal(store, mal))));
+        if (nearF == null) nearF = inner.submit(Net.carry(() -> mdNeighbours(id, false, family)));
+        if (mdF == null) mdF = inner.submit(Net.carry(() -> mdVotes(id, selfMedia, family)));
+        JsonArray moreGenres = J.a(d, "genres").isEmpty() && self != null ? J.a(self, "genres") : J.a(d, "genres");
+        String moreCountry = J.s(d, "countryOfOrigin") == null && self != null ? J.s(self, "countryOfOrigin") : J.s(d, "countryOfOrigin");
+        Future<JsonArray> moreF = moreGenres.isEmpty() ? null : inner.submit(Net.carry(() -> alike(moreGenres, moreCountry)));
+        note(id, "normal path");
+        boolean partial = false;
         try {
-            for (Map.Entry<Integer, Integer> e : malF.get(40, java.util.concurrent.TimeUnit.SECONDS).entrySet()) {
+            Map<Integer, Integer> got = malF.get(Math.max(1, t0 + 5000 - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            note(id, "mal " + got.size() + " at " + (System.currentTimeMillis() - t0) + " ms");
+            for (Map.Entry<Integer, Integer> e : got.entrySet()) {
                 if (!family.contains(e.getKey())) score.merge(e.getKey(), 0.35 * Community.votes(e.getValue(), 4), Double::sum);
             }
-        } catch (Exception ignored) {
+        } catch (java.util.concurrent.TimeoutException e) {
+            partial = true;
+            note(id, "mal skipped at " + (System.currentTimeMillis() - t0) + " ms");
+        } catch (Exception e) {
+            note(id, "mal failed at " + (System.currentTimeMillis() - t0) + " ms: " + e);
         }
         try {
-            for (Object[] n : nearF.get(40, java.util.concurrent.TimeUnit.SECONDS)) {
+            List<Object[]> got = nearF.get(Math.max(1, t0 + 3000 - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            note(id, "mangadex near " + got.size() + " at " + (System.currentTimeMillis() - t0) + " ms");
+            for (Object[] n : got) {
                 double sc = Math.max(0, Math.min(1.0, ((Double) n[1] - 0.75) / 0.25));
                 score.merge((Integer) n[0], 0.2 * sc, Double::sum);
             }
-        } catch (Exception ignored) {
+        } catch (java.util.concurrent.TimeoutException e) {
+            partial = true;
+            note(id, "mangadex near skipped at " + (System.currentTimeMillis() - t0) + " ms");
+        } catch (Exception e) {
+            note(id, "mangadex near failed at " + (System.currentTimeMillis() - t0) + " ms: " + e);
         }
         Object[] mdGot = null;
         try {
-            mdGot = mdF.get(40, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception ignored) {
+            mdGot = mdF.get(Math.max(1, t0 + 3000 - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            note(id, "votes at " + (System.currentTimeMillis() - t0) + " ms");
+        } catch (java.util.concurrent.TimeoutException e) {
+            partial = true;
+            note(id, "votes skipped at " + (System.currentTimeMillis() - t0) + " ms");
+        } catch (Exception e) {
+            note(id, "votes failed at " + (System.currentTimeMillis() - t0) + " ms: " + e);
         }
         if (mdGot != null) {
             @SuppressWarnings("unchecked") Map<Integer, Double> mu = (Map<Integer, Double>) mdGot[0];
@@ -2790,11 +3083,16 @@ public final class Catalog {
             @SuppressWarnings("unchecked") List<Integer> by = (List<Integer>) mdGot[1];
             for (int rid : by) score.merge(rid, 0.22, Math::max);
         }
+        double indexTop = 0;
         for (Object[] n : indexNeighbours(id, family)) {
             int f = (Integer) n[2];
             double lang = f < 0 ? 1 : (f & 1) != 0 ? 1.15 : (f & 2) != 0 || (Integer) n[0] > 0 ? 1.0 : 0.85;
             score.merge((Integer) n[0], 0.3 * (Double) n[1] * lang, Double::sum);
+            indexTop = Math.max(indexTop, (Double) n[1]);
         }
+        double coScale = 0.3 * (indexTop > 0 ? indexTop : 0.5);
+        for (int[] e : coNeighbours(id, family)) score.merge(e[0], coScale * e[1] / 255.0, Double::sum);
+        note(id, "local index at " + (System.currentTimeMillis() - t0) + " ms");
         List<Integer> order = new ArrayList<>(score.keySet());
         order.sort((x, y) -> Double.compare(score.get(y), score.get(x)));
         if (order.size() > 48) order = new ArrayList<>(order.subList(0, 48));
@@ -2832,12 +3130,14 @@ public final class Catalog {
                 }
                 for (int rid : order) if (!head.contains(rid)) score.put(rid, score.get(rid) * 0.4);
                 order.sort((x, y) -> Double.compare(score.get(y), score.get(x)));
+                note(id, "ecchi check at " + (System.currentTimeMillis() - t0) + " ms");
             }
         }
         List<Integer> fetch = new ArrayList<>();
         for (int rid : order) if (!inline.containsKey(rid)) fetch.add(rid);
         Map<Integer, JsonObject> card = new HashMap<>(inline);
         for (Object o : cards(fetch)) card.put(J.i(o, "id", 0), (JsonObject) o);
+        note(id, "cards " + fetch.size() + " at " + (System.currentTimeMillis() - t0) + " ms");
         Map<String, Double> taste = personalTaste();
         Map<Integer, Double> adjusted = new HashMap<>();
         for (int rid : order) {
@@ -2907,17 +3207,19 @@ public final class Catalog {
             String country = J.s(d, "countryOfOrigin");
             if (country == null && self != null) country = J.s(self, "countryOfOrigin");
             if (!genres.isEmpty()) {
-                for (Object o : alike(genres, country)) {
+                for (Object o : moreF != null ? finished(moreF) : alike(genres, country)) {
                     JsonObject r = (JsonObject) o;
                     if (have.contains(J.i(r, "id", 0)) || "NOT_YET_RELEASED".equals(J.s(r, "status"))) continue;
                     if (J.b(r, "isAdult") || AniList.hasGenre(r, "Hentai")) continue;
                     more.add(withCover(card(r)));
                 }
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
             failed = true;
         }
+        note(id, "more at " + (System.currentTimeMillis() - t0) + " ms");
         JsonObject rec = J.obj("similar", similar, "more", more);
+        if (partial) rec.put("partial", true);
         if (!failed) store.put(similarKey(id), rec);
         return rec;
     }
@@ -3100,12 +3402,16 @@ public final class Catalog {
     }
 
     private JsonArray adultRanked(Map<Integer, JsonObject> rows, Map<Integer, Double> score, int limit) {
+        return adultRanked(rows, score, limit, Collections.emptySet());
+    }
+
+    private JsonArray adultRanked(Map<Integer, JsonObject> rows, Map<Integer, Double> score, int limit, Set<Integer> thin) {
         List<Integer> ids = new ArrayList<>(rows.keySet());
         ids.sort((a, b) -> Double.compare(score.get(b), score.get(a)));
         JsonArray out = new JsonArray();
         for (int rid : ids) {
             if (out.size() >= limit) break;
-            if (cachedMedia(rid, 0) == null) store.put("media:" + rid, rows.get(rid));
+            if (!thin.contains(rid) && cachedMedia(rid, 0) == null) store.put("media:" + rid, rows.get(rid));
             out.add(withCover(card(rows.get(rid))));
         }
         return out;
@@ -3144,8 +3450,10 @@ public final class Catalog {
                 return new JsonArray();
             }
         }
-        String own = key.substring(0, cut);
-        String ownUrl = key.substring(cut + 1);
+        return siteAlike(key.substring(0, cut), key.substring(cut + 1), self);
+    }
+
+    private JsonArray siteAlike(String own, String ownUrl, JsonObject self) {
         List<String> artists = DoujinTags.people(strings(J.a(self, "siteArtists")));
         List<String> groups = DoujinTags.people(strings(J.a(self, "siteGroups")));
         List<String> parodies = strings(J.a(self, "siteParodies"));
@@ -3153,8 +3461,12 @@ public final class Catalog {
         List<String> makers = new ArrayList<>(artists);
         makers.addAll(groups);
         String selfCore = DoujinTags.core(J.s(J.oe(self, "title"), "english"));
+        List<String> selfNames = strings(J.a(self, "siteNames"));
+        String selfTitle = J.s(J.oe(self, "title"), "english");
+        if (selfTitle != null) selfNames.add(selfTitle);
+        List<String> sharp = strings(J.a(self, "siteLead"));
         List<com.mancat.engine.source.SourceInfo> pool = new ArrayList<>();
-        com.mancat.engine.source.SourceInfo ownInfo = com.mancat.app.Sources.info(own);
+        com.mancat.engine.source.SourceInfo ownInfo = own == null ? null : com.mancat.app.Sources.info(own);
         if (ownInfo != null && com.mancat.app.Sources.get(own) != null) pool.add(ownInfo);
         List<com.mancat.engine.source.SourceInfo> others = new ArrayList<>();
         for (com.mancat.engine.source.SourceInfo s : com.mancat.app.Sources.all()) {
@@ -3223,7 +3535,7 @@ public final class Catalog {
                 if (info.id.equals(own) && m.url.equals(ownUrl)) continue;
                 if (com.mancat.engine.source.ContentFilter.blocked(m) || com.mancat.engine.source.ContentFilter.hidden(m.sourceId, m.url)) continue;
                 String core = DoujinTags.core(m.title);
-                if (core.length() < 2 || core.equals(selfCore)) continue;
+                if (core.length() < 2 || core.equals(selfCore) || titleFit(selfNames, m.title) >= 0.8) continue;
                 Object[] c = found.computeIfAbsent(core, k -> new Object[]{info, m, new double[3]});
                 double[] hit = (double[]) c[2];
                 if (kind.equals("creator")) hit[0] = 1;
@@ -3245,7 +3557,7 @@ public final class Catalog {
                     if (info.id.equals(own) && m.url.equals(ownUrl)) continue;
                     if (com.mancat.engine.source.ContentFilter.blocked(m) || com.mancat.engine.source.ContentFilter.hidden(m.sourceId, m.url)) continue;
                     String core = DoujinTags.core(m.title);
-                    if (core.length() < 2 || core.equals(selfCore)) continue;
+                    if (core.length() < 2 || core.equals(selfCore) || titleFit(selfNames, m.title) >= 0.8) continue;
                     Object[] c = found.computeIfAbsent(core, k -> new Object[]{info, m, new double[3]});
                     ((double[]) c[2])[2] += 1.5;
                 }
@@ -3290,14 +3602,39 @@ public final class Catalog {
             boolean parody = h[1] > 0 || shares(parodies, theirParody);
             List<String> theirs = DoujinTags.tags(m.genres);
             double fit = style.isEmpty() ? DoujinTags.overlap(tags, theirs) : 0.4 * DoujinTags.overlap(tags, theirs) + 0.6 * DoujinTags.overlap(style, theirs);
-            rows.add(new Object[]{c[0], m, 3.0 * (maker ? 1 : 0) + 1.5 * (parody ? 1 : 0) + 2.0 * fit});
+            double edge = 0;
+            for (String l : sharp) if (theirs.contains(l)) edge += 0.6;
+            double total = 3.0 * (maker ? 1 : 0) + 1.5 * (parody ? 1 : 0) + 2.0 * fit + edge;
+            if (!sharp.isEmpty() && total < 0.15) continue;
+            rows.add(new Object[]{c[0], m, total});
         }
         rows.sort((a, b) -> Double.compare((Double) b[2], (Double) a[2]));
         JsonArray out = new JsonArray();
-        for (Object[] r : rows) {
-            if (out.size() >= 30) break;
-            com.mancat.engine.source.Manga m = (com.mancat.engine.source.Manga) r[1];
-            out.add(card(siteMedia((com.mancat.engine.source.SourceInfo) r[0], m, m.detailsLoaded)));
+        List<Object[]> crowd = new ArrayList<>();
+        Map<String, Integer> per = new HashMap<>();
+        List<String> kept = new ArrayList<>();
+        for (int pass = 0; pass < 2; pass++) {
+            for (Object[] r : pass == 0 ? rows : crowd) {
+                if (out.size() >= 30) break;
+                com.mancat.engine.source.Manga m = (com.mancat.engine.source.Manga) r[1];
+                String core = DoujinTags.core(m.title);
+                boolean copy = false;
+                for (String k : kept) if (com.mancat.engine.source.TitleMatch.wordOverlap(k, core) >= 0.7) copy = true;
+                if (copy) continue;
+                Set<String> who = new HashSet<>();
+                for (String w : DoujinTags.people(creatorsOf(m))) who.add(com.mancat.engine.source.TitleMatch.normalize(w).replace(" ", ""));
+                if (pass == 0) {
+                    boolean crowded = false;
+                    for (String w : who) if (per.getOrDefault(w, 0) >= 4) crowded = true;
+                    if (crowded) {
+                        crowd.add(r);
+                        continue;
+                    }
+                    for (String w : who) per.merge(w, 1, Integer::sum);
+                }
+                kept.add(core);
+                out.add(card(siteMedia((com.mancat.engine.source.SourceInfo) r[0], m, m.detailsLoaded)));
+            }
         }
         return out;
     }
@@ -3526,7 +3863,7 @@ public final class Catalog {
         return out;
     }
 
-    private JsonArray adultAlike(JsonObject self, Set<Integer> family) {
+    private JsonArray adultAlike(JsonObject self, Set<Integer> family, JsonObject details) {
         Map<String, Double> mine = adultTaste(self);
         List<String> top = adultTop(mine);
         List<List<String>> tries = new ArrayList<>();
@@ -3541,7 +3878,335 @@ public final class Catalog {
             } catch (IOException ignored) {
             }
         }
-        return adultRanked(rows, score, 24);
+        Set<Integer> thin = new HashSet<>();
+        for (Object n : J.a(J.o(details, "recommendations"), "nodes")) {
+            JsonObject r = J.o(n, "mediaRecommendation");
+            if (r == null || !"MANGA".equals(J.s(r, "type")) || "NOT_YET_RELEASED".equals(J.s(r, "status"))) continue;
+            if (!J.b(r, "isAdult") && !AniList.hasGenre(r, "Hentai")) continue;
+            int rid = J.i(r, "id", 0);
+            if (rid <= 0 || family.contains(rid)) continue;
+            int rating = Math.max(1, J.i(n, "rating", 1));
+            double vote = 0.5 * Community.votes(rating, 5);
+            if (rows.containsKey(rid)) {
+                score.merge(rid, vote, Double::sum);
+            } else if (rating >= 4) {
+                rows.put(rid, r);
+                thin.add(rid);
+                score.put(rid, 0.2 + vote);
+            }
+        }
+        return adultRanked(rows, score, 24, thin);
+    }
+
+    private JsonArray siteTwinAlike(JsonObject self, JsonObject details) {
+        List<String> makers = new ArrayList<>();
+        for (Object e : J.a(J.o(details, "staff"), "edges")) {
+            String role = J.s(e, "role");
+            String name = J.s(J.o(J.oe(e, "node"), "name"), "full");
+            if (role == null || name == null || !(role.contains("Story") || role.contains("Art")) || makers.contains(name)) continue;
+            makers.add(name);
+        }
+        List<com.mancat.engine.source.SourceInfo> pool = new ArrayList<>();
+        for (com.mancat.engine.source.SourceInfo s : com.mancat.app.Sources.all()) {
+            com.mancat.engine.source.MangaSource src = com.mancat.app.Sources.get(s.id);
+            if (s.nsfw && src != null && src.supportsTags()) pool.add(s);
+        }
+        if (pool.isEmpty()) return new JsonArray();
+        pool.sort((a, b) -> com.mancat.app.Sources.quality(b.id) - com.mancat.app.Sources.quality(a.id));
+        if (pool.size() > 2) pool = new ArrayList<>(pool.subList(0, 2));
+        List<String> mine = new ArrayList<>();
+        for (Object o : J.a(self, "tags")) {
+            String n = J.s(o, "name");
+            if (n == null || J.i(o, "rank", 0) < 40) continue;
+            String c = DoujinTags.canon(n);
+            if (DoujinTags.useful(c) && !mine.contains(c)) mine.add(c);
+        }
+        Object[] twin = siteTwin(self, makers, pool, mine);
+        if (twin != null) {
+            com.mancat.engine.source.SourceInfo info = (com.mancat.engine.source.SourceInfo) twin[0];
+            com.mancat.engine.source.Manga m = (com.mancat.engine.source.Manga) twin[1];
+            com.mancat.engine.source.MangaSource src = com.mancat.app.Sources.get(info.id);
+            com.mancat.engine.source.Manga full = m.detailsLoaded || src == null ? m : siteDetails(info, src, m);
+            if (full != null) {
+                note(J.i(self, "id", 0), "matched on " + info.id + ": " + full.title);
+                JsonObject me = adoptSite(info, full);
+                me.put("siteNames", twinNames(self));
+                List<String> have = strings(J.a(me, "siteTags"));
+                JsonArray lead = new JsonArray();
+                for (String t : adultTop(adultTaste(self))) {
+                    String c = DoujinTags.canon(t);
+                    if (have.contains(c) && !lead.contains(c)) lead.add(c);
+                }
+                JsonArray sharp = new JsonArray();
+                for (int k = 0; k < Math.min(2, lead.size()); k++) sharp.add(lead.get(k));
+                for (String t : have) if (!lead.contains(t)) lead.add(t);
+                me.put("siteTags", lead);
+                me.put("siteLead", sharp);
+                return siteAlike(info.id, full.url, me);
+            }
+        }
+        JsonArray tags = new JsonArray();
+        for (String t : adultTop(adultTaste(self))) {
+            String c = DoujinTags.canon(t);
+            if (DoujinTags.useful(c) && !tags.contains(c)) tags.add(c);
+        }
+        note(J.i(self, "id", 0), "no site match, searching tags " + (tags.size() > 3 ? new JsonArray(tags.subList(0, 3)) : tags) + " and makers " + makers);
+        JsonArray artists = new JsonArray();
+        for (String m : makers) {
+            String f = familyFirst(m);
+            if (!artists.contains(f)) artists.add(f);
+        }
+        JsonObject t = J.oe(self, "title");
+        JsonObject guess = J.obj("title", J.obj("english", J.first(J.s(t, "english"), J.s(t, "romaji"))), "siteTags", tags,
+                "siteArtists", artists, "siteGroups", new JsonArray(), "siteParodies", new JsonArray(), "siteNames", twinNames(self));
+        JsonArray sharp = new JsonArray();
+        for (int k = 0; k < Math.min(2, tags.size()); k++) sharp.add(tags.get(k));
+        guess.put("siteLead", sharp);
+        return siteAlike(null, null, guess);
+    }
+
+    private static JsonArray twinNames(JsonObject self) {
+        JsonArray out = new JsonArray();
+        JsonObject t = J.oe(self, "title");
+        for (String k : new String[]{"romaji", "english"}) {
+            String v = J.s(t, k);
+            if (v != null && !v.trim().isEmpty() && !out.contains(v.trim())) out.add(v.trim());
+        }
+        return out;
+    }
+
+    private Object[] siteTwin(JsonObject self, List<String> makers, List<com.mancat.engine.source.SourceInfo> pool, List<String> mine) {
+        List<String> names = new ArrayList<>();
+        JsonObject t = J.oe(self, "title");
+        for (String k : new String[]{"romaji", "english"}) {
+            String v = J.s(t, k);
+            if (v != null && !v.trim().isEmpty() && !names.contains(v.trim())) names.add(v.trim());
+        }
+        if (names.isEmpty()) return null;
+        List<Future<List<com.mancat.engine.source.Manga>>> jobs = new ArrayList<>();
+        List<com.mancat.engine.source.SourceInfo> from = new ArrayList<>();
+        for (com.mancat.engine.source.SourceInfo info : pool) {
+            com.mancat.engine.source.MangaSource src = com.mancat.app.Sources.get(info.id);
+            for (String name : names) {
+                jobs.add(sites.submit(() -> {
+                    com.mancat.engine.source.MangaSource.MangaPage p = src.search(name, 1);
+                    return p == null || p.items == null ? Collections.<com.mancat.engine.source.Manga>emptyList() : p.items;
+                }));
+                from.add(info);
+            }
+        }
+        long until = System.currentTimeMillis() + 8000;
+        Object[] best = null;
+        double top = 0;
+        List<Object[]> named = new ArrayList<>();
+        for (int i = 0; i < jobs.size(); i++) {
+            List<com.mancat.engine.source.Manga> got;
+            try {
+                got = jobs.get(i).get(Math.max(1, until - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception e) {
+                jobs.get(i).cancel(true);
+                continue;
+            }
+            for (int k = 0; k < Math.min(10, got.size()); k++) {
+                com.mancat.engine.source.Manga m = got.get(k);
+                if (m == null || m.url == null || m.url.isEmpty() || m.title == null) continue;
+                if (m.sourceId == null || m.sourceId.isEmpty()) m.sourceId = from.get(i).id;
+                if (com.mancat.engine.source.ContentFilter.blocked(m)) continue;
+                double fit = titleFit(names, m.title);
+                List<String> theirs = creatorsOf(m);
+                boolean maker = false;
+                for (String a : makers) for (String b : theirs) if (sameMaker(a, b)) maker = true;
+                if (maker && fit >= 0.7) {
+                    if (1 + fit > top) {
+                        top = 1 + fit;
+                        best = new Object[]{from.get(i), m};
+                    }
+                } else if ((makers.isEmpty() || theirs.isEmpty()) && fit >= 0.8) {
+                    named.add(new Object[]{from.get(i), m, fit});
+                }
+            }
+        }
+        if (best != null) return best;
+        named.sort((a, b) -> Double.compare((Double) b[2], (Double) a[2]));
+        for (Object[] c : named.subList(0, Math.min(2, named.size()))) {
+            com.mancat.engine.source.SourceInfo info = (com.mancat.engine.source.SourceInfo) c[0];
+            com.mancat.engine.source.MangaSource src = com.mancat.app.Sources.get(info.id);
+            com.mancat.engine.source.Manga full = src == null ? null : siteDetails(info, src, (com.mancat.engine.source.Manga) c[1]);
+            if (full == null) continue;
+            boolean maker = false;
+            for (String a : makers) for (String b : creatorsOf(full)) if (sameMaker(a, b)) maker = true;
+            if (maker || !mine.isEmpty() && DoujinTags.overlap(mine, DoujinTags.tags(full.genres)) >= 0.25) {
+                full.detailsLoaded = true;
+                return new Object[]{info, full};
+            }
+        }
+        return null;
+    }
+
+    private static double titleFit(List<String> names, String title) {
+        double best = 0;
+        for (String part : title.split(" \\| ")) {
+            String c = DoujinTags.core(part);
+            if (c.isEmpty()) continue;
+            for (String n : names) {
+                String a = com.mancat.engine.source.TitleMatch.normalize(n);
+                if (a.isEmpty()) continue;
+                double s = com.mancat.engine.source.TitleMatch.strict(a, c);
+                if (a.length() >= 4 && c.startsWith(a + " ")) s = Math.max(s, 0.8);
+                best = Math.max(best, s);
+            }
+        }
+        return best;
+    }
+
+    private static boolean sameMaker(String a, String b) {
+        String x = com.mancat.engine.source.TitleMatch.normalize(a);
+        String y = com.mancat.engine.source.TitleMatch.normalize(b);
+        if (x.replace(" ", "").length() < 3) return false;
+        if (x.replace(" ", "").equals(y.replace(" ", ""))) return true;
+        String[] p = x.split(" ");
+        String[] q = y.split(" ");
+        java.util.Arrays.sort(p);
+        java.util.Arrays.sort(q);
+        if (p.length > 1 && java.util.Arrays.equals(p, q)) return true;
+        String[] small = p.length <= q.length ? p : q;
+        List<String> big = Arrays.asList(p.length <= q.length ? q : p);
+        if (small.length == big.size()) return false;
+        for (String w : small) if (w.length() < 5 || !big.contains(w)) return false;
+        return true;
+    }
+
+    private static String familyFirst(String name) {
+        String[] w = name.trim().split("\\s+");
+        return w.length == 2 ? w[1] + " " + w[0] : name.trim();
+    }
+
+    private JsonArray lewdPersonal(JsonObject self, JsonArray list) {
+        if (list.size() < 2) return list;
+        Map<String, Double> me = lewdVector(self);
+        int selfId = J.i(self, "id", 0);
+        Map<String, Double> taste = new HashMap<>();
+        Map<Integer, Double> likes = lewdLikes();
+        for (Map.Entry<Integer, Double> e : likes.entrySet()) {
+            if (e.getKey() == selfId) continue;
+            Map<String, Double> v = lewdVector(cachedMedia(e.getKey(), 0));
+            double near = lewdCos(me, v);
+            if (near < 0.05) continue;
+            for (Map.Entry<String, Double> x : v.entrySet()) taste.merge(x.getKey(), e.getValue() * near * x.getValue(), Double::sum);
+        }
+        if (taste.isEmpty()) {
+            note(selfId, "personal taste: none");
+            return list;
+        }
+        note(selfId, "personal taste from " + likes.size() + " series");
+        int n = list.size();
+        Map<Object, Double> score = new HashMap<>();
+        List<Object> order = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Object o = list.get(i);
+            JsonObject m = cachedMedia(J.i(o, "id", 0), 0);
+            double fit = Math.max(-1, Math.min(1, lewdCos(taste, lewdVector(m != null ? m : (JsonObject) o))));
+            score.put(o, (1 - 0.5 * i / n) * (1 + 0.25 * fit));
+            order.add(o);
+        }
+        order.sort((a, b) -> Double.compare(score.get(b), score.get(a)));
+        JsonArray out = new JsonArray();
+        out.addAll(order);
+        return out;
+    }
+
+    private Map<Integer, Double> lewdLikes() {
+        Map<Integer, Double> w = new HashMap<>();
+        Set<Integer> secret = new HashSet<>(com.mancat.app.Library.secretIds());
+        for (int id : secret) w.put(id, 1.0 + Math.log10(1 + com.mancat.app.Library.readCount(id)));
+        long old = System.currentTimeMillis() - 14L * 86400 * 1000;
+        for (com.mancat.app.History.Item h : com.mancat.app.History.all()) {
+            if (secret.contains(h.show) || w.containsKey(h.show)) continue;
+            JsonObject m = cachedMedia(h.show, 0);
+            if (m == null || !lewdLike(m)) continue;
+            int reads = com.mancat.app.Library.readCount(h.show);
+            if (reads >= 3) w.put(h.show, Math.log10(1 + reads));
+            else if (h.at < old) w.put(h.show, -0.5);
+        }
+        return w;
+    }
+
+    private static boolean lewdLike(JsonObject m) {
+        return J.b(m, "isAdult") || AniList.hasGenre(m, "Hentai") || J.o(m, "site") != null && !strings(J.a(m, "siteTags")).isEmpty();
+    }
+
+    private static double lewdCos(Map<String, Double> a, Map<String, Double> b) {
+        if (a.isEmpty() || b.isEmpty()) return 0;
+        double dot = 0;
+        for (Map.Entry<String, Double> e : a.entrySet()) {
+            Double w = b.get(e.getKey());
+            if (w != null) dot += e.getValue() * w;
+        }
+        double na = 0;
+        double nb = 0;
+        for (double w : a.values()) na += w * w;
+        for (double w : b.values()) nb += w * w;
+        return na == 0 || nb == 0 ? 0 : dot / Math.sqrt(na * nb);
+    }
+
+    private static Map<String, Double> lewdVector(JsonObject m) {
+        Map<String, Double> v = new HashMap<>();
+        if (m == null) return v;
+        for (Object g : J.a(m, "genres")) if (!"Hentai".equals(String.valueOf(g))) v.merge("g:" + g, 0.4, Double::sum);
+        for (Object tg : J.a(m, "tags")) {
+            String n = J.s(tg, "name");
+            int rank = J.i(tg, "rank", 60);
+            if (n == null || rank < 40 || AniList.GENERAL.contains(n)) continue;
+            String c = DoujinTags.canon(n);
+            if (DoujinTags.useful(c)) v.merge("s:" + c, rank / 100.0 * DoujinTags.weight(c), Double::max);
+        }
+        for (String t : strings(J.a(m, "siteTags"))) {
+            String c = DoujinTags.canon(t);
+            if (DoujinTags.useful(c)) v.merge("s:" + c, 0.7 * DoujinTags.weight(c), Double::max);
+        }
+        for (Object t : J.a(m, "topics")) {
+            String c = DoujinTags.canon(String.valueOf(t));
+            if (DoujinTags.useful(c)) v.merge("s:" + c, 0.5 * DoujinTags.weight(c), Double::max);
+        }
+        for (String a : strings(J.a(m, "siteArtists"))) v.merge("a:" + com.mancat.engine.source.TitleMatch.normalize(a).replace(" ", ""), 1.0, Double::max);
+        return v;
+    }
+
+    private static JsonArray blend(JsonArray site, JsonArray ani) {
+        JsonArray out = new JsonArray();
+        List<String> seen = new ArrayList<>();
+        int i = 0;
+        int j = 0;
+        while (out.size() < 40 && (i < site.size() || j < ani.size())) {
+            for (int k = 0; k < 2 && i < site.size(); k++) keepNew(site.get(i++), seen, out);
+            if (j < ani.size()) keepNew(ani.get(j++), seen, out);
+        }
+        return out;
+    }
+
+    private static void keepNew(Object o, List<String> seen, JsonArray out) {
+        List<String> mine = new ArrayList<>();
+        for (Object n : J.a(o, "names")) mine.add(DoujinTags.core(String.valueOf(n)));
+        mine.add(DoujinTags.core(J.s(o, "title")));
+        for (String a : mine) {
+            if (a.length() < 2) continue;
+            for (String b : seen) if (a.equals(b) || com.mancat.engine.source.TitleMatch.wordOverlap(a, b) >= 0.7) return;
+        }
+        for (String a : mine) if (a.length() >= 2) seen.add(a);
+        out.add(o);
+    }
+
+    private static JsonArray notSelf(JsonObject self, JsonArray list) {
+        List<String> names = strings(twinNames(self));
+        for (Object s : J.a(self, "synonyms")) names.add(String.valueOf(s));
+        JsonArray out = new JsonArray();
+        for (Object o : list) {
+            boolean same = false;
+            for (Object n : J.a(o, "names")) if (titleFit(names, String.valueOf(n)) >= 0.9) same = true;
+            if (J.s(o, "title") != null && titleFit(names, J.s(o, "title")) >= 0.9) same = true;
+            if (!same) out.add(o);
+        }
+        return out;
     }
 
     private JsonArray adultMore(JsonObject self, int id, int page) throws IOException {

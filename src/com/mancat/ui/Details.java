@@ -121,7 +121,7 @@ public final class Details {
             } catch (Exception e) {
                 got = null;
             }
-            if (got != null && !got.isEmpty() && next < 20) new Thread(() -> {
+            if (got != null && !got.isEmpty() && next < 20 && !com.mancat.app.Data.saving()) new Thread(() -> {
                 try {
                     App.api().moreSimilar(id, next + 1, true);
                 } catch (Exception ignored) {

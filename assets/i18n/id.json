@@ -257,5 +257,16 @@
  "Gemini API key": "Kunci API Gemini",
  "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Opsional. Membuat terjemahan halaman terdengar lebih alami. Dapatkan kunci gratis di aistudio.google.com/apikey",
  "Source repositories": "Repositori sumber",
- "Remove": "Hapus"
+ "Remove": "Hapus",
+ "%s chapters": "%s bab",
+ "Continue: chapter %s": "Lanjutkan: bab %s",
+ "Chapter %s is out": "Bab %s sudah keluar",
+ "Chapters": "Bab",
+ "Latest chapters": "Bab terbaru",
+ "New chapters": "Bab baru",
+ "Not translated to your language or English yet. Searching other sites (%s/%s)": "Belum diterjemahkan ke bahasamu atau bahasa Inggris. Mencari di situs lain (%s/%s)",
+ "Not translated to your language or English yet.": "Belum diterjemahkan ke bahasamu atau bahasa Inggris.",
+ "Not translated to your language or English. MangaDex has it in: %s": "Tidak diterjemahkan ke bahasamu atau bahasa Inggris. Di MangaDex tersedia dalam: %s",
+ "Show series": "Lihat seri",
+ "No description yet.": "Belum ada deskripsi."
 }

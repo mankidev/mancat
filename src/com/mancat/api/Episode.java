@@ -25,7 +25,7 @@ public final class Episode {
     }
 
     public String label() {
-        return com.mancat.app.L.f("Episode %s", index);
+        return com.mancat.app.L.f("Chapter %s", index);
     }
 
     public String labelWithTitle() {

@@ -519,6 +519,13 @@ public final class Images {
                 if (b != null) return b;
             }
             File f = new File(dir, hash(url));
+            if (!f.exists()) {
+                String lite = com.mancat.app.Data.saving() ? lite(url) : null;
+                if (lite != null) {
+                    File small = new File(dir, hash(lite));
+                    if (small.exists() || download(lite, small)) f = small;
+                }
+            }
             if (f.exists()) f.setLastModified(System.currentTimeMillis());
             else if (!download(url, f)) return null;
             Bitmap out = decodeScaled(f, maxWidth);
@@ -528,6 +535,12 @@ public final class Images {
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    private static String lite(String url) {
+        if (url.startsWith("https://s4.anilist.co/") && url.contains("/cover/large/")) return url.replace("/cover/large/", "/cover/medium/");
+        if (url.startsWith("https://uploads.mangadex.org/covers/") && url.endsWith(".512.jpg")) return url.substring(0, url.length() - 8) + ".256.jpg";
+        return null;
     }
 
     private static boolean download(String url, File f) throws IOException {

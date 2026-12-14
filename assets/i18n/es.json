@@ -257,5 +257,16 @@
  "Gemini API key": "Clave API de Gemini",
  "Optional. Makes page translations sound more natural. Get a free key at aistudio.google.com/apikey": "Opcional. Hace que las traducciones de página suenen más naturales. Consigue una clave gratis en aistudio.google.com/apikey",
  "Source repositories": "Repositorios de fuentes",
- "Remove": "Quitar"
+ "Remove": "Quitar",
+ "%s chapters": "%s capítulos",
+ "Continue: chapter %s": "Continuar: capítulo %s",
+ "Chapter %s is out": "El capítulo %s ya está disponible",
+ "Chapters": "Capítulos",
+ "Latest chapters": "Últimos capítulos",
+ "New chapters": "Nuevos capítulos",
+ "Not translated to your language or English yet. Searching other sites (%s/%s)": "Aún no está traducido a tu idioma ni al inglés. Buscando en otros sitios (%s/%s)",
+ "Not translated to your language or English yet.": "Aún no está traducido a tu idioma ni al inglés.",
+ "Not translated to your language or English. MangaDex has it in: %s": "No está traducido a tu idioma ni al inglés. En MangaDex está en: %s",
+ "Show series": "Ver series",
+ "No description yet.": "Aún no hay descripción."
 }

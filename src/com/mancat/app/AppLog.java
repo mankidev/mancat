@@ -94,7 +94,7 @@ public final class AppLog {
             if (sampleSeq != seq || sampleCount == 0) return "";
             String own = top(OWN, 3);
             String leaf = top(LEAF, 2);
-            return " | " + sampleCount + " örnek" + (own.isEmpty() ? "" : ", kod: " + own) + ", uç: " + leaf;
+            return " | " + sampleCount + " samples" + (own.isEmpty() ? "" : ", code: " + own) + ", leaf: " + leaf;
         }
     }
     private static float downX;
@@ -111,7 +111,7 @@ public final class AppLog {
 
     public static void add(String text) {
         if (!on()) return;
-        String thread = Looper.myLooper() == Looper.getMainLooper() ? "ana" : Thread.currentThread().getName();
+        String thread = Looper.myLooper() == Looper.getMainLooper() ? "main" : Thread.currentThread().getName();
         String line;
         synchronized (TIME) {
             line = TIME.format(new Date()) + " [" + thread + "] " + text;
@@ -128,7 +128,7 @@ public final class AppLog {
 
     public static void net(String method, String url, int code, long ms, java.net.Proxy proxy, long waited) {
         if (!on()) return;
-        add("ağ " + method + " " + code + " " + ms + " ms" + via(proxy, waited) + " " + cut(url));
+        add("net " + method + " " + code + " " + ms + " ms" + via(proxy, waited) + " " + cut(url));
     }
 
     public static void netFail(String method, String url, long ms, java.net.Proxy proxy, long waited, Throwable e) {
@@ -136,7 +136,7 @@ public final class AppLog {
         String why = e instanceof java.io.InterruptedIOException && !(e instanceof java.net.SocketTimeoutException) ? "iptal"
                 : e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
         if (why.length() > 120) why = why.substring(0, 120) + "…";
-        add("ağ " + method + " HATA " + ms + " ms" + via(proxy, waited) + " " + why + " " + cut(url));
+        add("net " + method + " ERROR " + ms + " ms" + via(proxy, waited) + " " + why + " " + cut(url));
     }
 
     private static String cut(String url) {
@@ -144,9 +144,9 @@ public final class AppLog {
     }
 
     private static String via(java.net.Proxy proxy, long waited) {
-        String w = waited >= 200 ? " bekleme " + waited + " ms" : "";
-        if (proxy == null || proxy.type() == java.net.Proxy.Type.DIRECT) return w.isEmpty() ? "" : " [doğrudan" + w + "]";
-        return " [" + (proxy.type() == java.net.Proxy.Type.SOCKS ? "tor" : "bölme") + w + "]";
+        String w = waited >= 200 ? " waited " + waited + " ms" : "";
+        if (proxy == null || proxy.type() == java.net.Proxy.Type.DIRECT) return w.isEmpty() ? "" : " [direct" + w + "]";
+        return " [" + (proxy.type() == java.net.Proxy.Type.SOCKS ? "tor" : "split") + w + "]";
     }
 
     public static void watch(Watcher w) {
@@ -163,17 +163,17 @@ public final class AppLog {
                     .append((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).append('/').append(rt.maxMemory() / (1024 * 1024))
                     .append(", native ").append(android.os.Debug.getNativeHeapAllocatedSize() / (1024 * 1024))
                     .append(", grafik ").append(stat(mine, "summary.graphics"))
-                    .append(", kapak önbelleği ").append(com.mancat.image.Images.cacheMb()).append('/').append(com.mancat.image.Images.cacheMaxMb())
+                    .append(", cover cache ").append(com.mancat.image.Images.cacheMb()).append('/').append(com.mancat.image.Images.cacheMaxMb())
                     .append(" MB)");
             android.app.ActivityManager am = App.get().getSystemService(android.app.ActivityManager.class);
             if (am != null) {
                 android.app.ActivityManager.MemoryInfo sys = new android.app.ActivityManager.MemoryInfo();
                 am.getMemoryInfo(sys);
-                b.append(", sistem boş ").append(sys.availMem / (1024 * 1024)).append('/').append(sys.totalMem / (1024 * 1024)).append(" MB");
-                if (sys.lowMemory) b.append(" (düşük)");
+                b.append(", system free ").append(sys.availMem / (1024 * 1024)).append('/').append(sys.totalMem / (1024 * 1024)).append(" MB");
+                if (sys.lowMemory) b.append(" (low)");
             }
         } catch (RuntimeException e) {
-            b.append("okunamadı");
+            b.append("unreadable");
         }
         return b.toString();
     }
@@ -230,7 +230,7 @@ public final class AppLog {
                 dispatchWhat = null;
                 Watcher w = watcher;
                 if (w != null && d >= 16) w.dispatched(what, dispatchAt, d);
-                if (d >= 50) add("ana iş " + d + " ms: " + what + (d >= 80 ? samples(busySeq) : ""));
+                if (d >= 50) add("main thread " + d + " ms: " + what + (d >= 80 ? samples(busySeq) : ""));
             }
         });
     }
@@ -240,7 +240,7 @@ public final class AppLog {
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle state) {
-                add("ekran açıldı: " + a.getClass().getSimpleName() + extras(a));
+                add("screen opened: " + a.getClass().getSimpleName() + extras(a));
                 hook(a);
             }
 
@@ -250,12 +250,12 @@ public final class AppLog {
 
             @Override
             public void onActivityResumed(Activity a) {
-                add("ekran önde: " + a.getClass().getSimpleName());
+                add("screen in front: " + a.getClass().getSimpleName());
             }
 
             @Override
             public void onActivityPaused(Activity a) {
-                add("ekran arkada: " + a.getClass().getSimpleName());
+                add("screen in back: " + a.getClass().getSimpleName());
             }
 
             @Override
@@ -268,7 +268,7 @@ public final class AppLog {
 
             @Override
             public void onActivityDestroyed(Activity a) {
-                add("ekran kapandı: " + a.getClass().getSimpleName());
+                add("screen closed: " + a.getClass().getSimpleName());
             }
         });
     }
@@ -312,16 +312,16 @@ public final class AppLog {
             if (!on()) return;
             long total = fm.getMetric(android.view.FrameMetrics.TOTAL_DURATION) / 1000000;
             if (total < 60) return;
-            StringBuilder b = new StringBuilder("kare ").append(total).append(" ms ").append(name).append(": ");
-            b.append("girdi ").append(ms(fm, android.view.FrameMetrics.INPUT_HANDLING_DURATION));
+            StringBuilder b = new StringBuilder("frame ").append(total).append(" ms ").append(name).append(": ");
+            b.append("input ").append(ms(fm, android.view.FrameMetrics.INPUT_HANDLING_DURATION));
             b.append(", anim ").append(ms(fm, android.view.FrameMetrics.ANIMATION_DURATION));
-            b.append(", ölçüm ").append(ms(fm, android.view.FrameMetrics.LAYOUT_MEASURE_DURATION));
-            b.append(", kayıt ").append(ms(fm, android.view.FrameMetrics.DRAW_DURATION));
-            b.append(", senk ").append(ms(fm, android.view.FrameMetrics.SYNC_DURATION));
+            b.append(", measure ").append(ms(fm, android.view.FrameMetrics.LAYOUT_MEASURE_DURATION));
+            b.append(", record ").append(ms(fm, android.view.FrameMetrics.DRAW_DURATION));
+            b.append(", sync ").append(ms(fm, android.view.FrameMetrics.SYNC_DURATION));
             b.append(", komut ").append(ms(fm, android.view.FrameMetrics.COMMAND_ISSUE_DURATION));
             b.append(", takas ").append(ms(fm, android.view.FrameMetrics.SWAP_BUFFERS_DURATION));
             if (android.os.Build.VERSION.SDK_INT >= 31) b.append(", gpu ").append(ms(fm, android.view.FrameMetrics.GPU_DURATION));
-            if (fm.getMetric(android.view.FrameMetrics.FIRST_DRAW_FRAME) == 1) b.append(", ilk kare");
+            if (fm.getMetric(android.view.FrameMetrics.FIRST_DRAW_FRAME) == 1) b.append(", first frame");
             add(b.toString());
         }, h);
     }
@@ -349,7 +349,7 @@ public final class AppLog {
                 if (e.getActionMasked() == MotionEvent.ACTION_UP && on()) {
                     int moved = (int) Math.hypot(e.getRawX() - downX, e.getRawY() - downY);
                     long held = e.getEventTime() - downAt;
-                    String kind = moved > 40 ? "kaydırma " + moved + " px" : held > 500 ? "basılı tutma " + held + " ms" : "dokunma";
+                    String kind = moved > 40 ? "scroll " + moved + " px" : held > 500 ? "long press " + held + " ms" : "tap";
                     View hit = find(w.getDecorView(), (int) e.getRawX(), (int) e.getRawY());
                     add(kind + " " + a.getClass().getSimpleName() + " x=" + (int) e.getRawX() + " y=" + (int) e.getRawY() + ": " + describe(hit));
                 }

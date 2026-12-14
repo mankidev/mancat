@@ -64,6 +64,7 @@ final class DoujinTags {
         alias("bondage", "bdsm");
         alias("femdom", "female domination");
         alias("vanilla", "wholesome");
+        alias("gender change", "gender bender", "gender bending", "gender swap", "genderswap", "gender transformation", "tsf");
     }
 
     private static final Pattern HEAD = Pattern.compile("^\\s*(?:\\([^)]*\\)\\s*)?\\[([^\\]]+)\\]");

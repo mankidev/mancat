@@ -244,7 +244,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             }
         });
         if (show != null) titleView.setText(show.title);
-        chapterView.setText(key == null ? "" : com.mancat.app.L.f("Episode %s", key));
+        chapterView.setText(key == null ? "" : com.mancat.app.L.f("Chapter %s", key));
     }
 
     private View build() {
@@ -339,7 +339,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         mid.setBackground(Ui.round(this, 0x1CFFFFFF, 8));
         mid.addView(Ui.icon(this, R.drawable.ic_list, 20, Ui.WHITE), new LinearLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20)));
         midLabel = Ui.line(this, 14, 500, Ui.WHITE);
-        midLabel.setText(com.mancat.app.L.t("Episodes"));
+        midLabel.setText(com.mancat.app.L.t("Chapters"));
         LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-2, -2);
         ml.setMarginStart(Ui.dp(this, 8));
         mid.addView(midLabel, ml);
@@ -631,7 +631,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         spotWanted.add(url);
         if (urgent) spotQueue.addFirst(job);
         else spotQueue.addLast(job);
-        if (!again) com.mancat.reader.Trace.at(url, "okuyucu: tam sayfa çeviri sırasına alındı (" + (urgent ? "ekranda, öne" : "arkaya") + "), sırada " + spotQueue.size());
+        if (!again) com.mancat.reader.Trace.at(url, "reader: full page translation queued (" + (urgent ? "on screen, moved up" : "arkaya") + "), queue " + spotQueue.size());
         pumpSpots();
     }
 
@@ -710,22 +710,22 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                     if (isFinishing()) return;
                     List<com.mancat.reader.BubbleTranslator.Spot> old = held.remove(url);
                     if (done != null) {
-                        com.mancat.reader.Trace.at(url, "okuyucu: " + done.size() + " baloncuk sayfaya uygulandı");
+                        com.mancat.reader.Trace.at(url, "okuyucu: " + done.size() + " bubbles applied to page");
                         SPOTS.put(url, done);
                         if (fullMode()) eachPage(v -> {
                             if (url.equals(v.url())) v.setSpots(done);
                         });
                         if (!done.isEmpty() && "google".equals(done.get(0).engine) && com.mancat.reader.Gemini.has(url)) main.post(() -> upgraded(url));
                     } else if (old != null) {
-                        com.mancat.reader.Trace.at(url, "okuyucu: yeniden çeviri başarısız (kod " + fail + "), önceki sonuç kaldı");
+                        com.mancat.reader.Trace.at(url, "reader: retranslation failed (code " + fail + "), kept previous result");
                         SPOTS.put(url, old);
                     } else if (translateOn && fail != com.mancat.reader.BubbleTranslator.NOT_READY && spotTries.merge(url, 1, Integer::sum) <= 2) {
-                        com.mancat.reader.Trace.at(url, "okuyucu: çeviri başarısız (kod " + fail + "), " + (4 * spotTries.get(url)) + " sn sonra yeniden denenecek (deneme " + spotTries.get(url) + "/2)");
+                        com.mancat.reader.Trace.at(url, "reader: translation failed (code " + fail + "), " + (4 * spotTries.get(url)) + " s until retry (attempt " + spotTries.get(url) + "/2)");
                         main.postDelayed(() -> {
                             if (!isFinishing()) enqueueSpots(url, t, false);
                         }, 4000L * spotTries.get(url));
                     } else if (!spotWarned && fullMode()) {
-                        com.mancat.reader.Trace.at(url, "okuyucu: çeviri bırakıldı (kod " + fail + "), kullanıcıya uyarı gösterildi");
+                        com.mancat.reader.Trace.at(url, "reader: translation given up (code " + fail + "), user warned");
                         spotWarned = true;
                         android.widget.Toast.makeText(this, fail == com.mancat.reader.BubbleTranslator.NOT_READY ? com.mancat.app.L.t("Text recognition is getting ready, try again in a moment") : com.mancat.app.L.t("Can't translate right now"), android.widget.Toast.LENGTH_SHORT).show();
                     }
@@ -779,7 +779,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         String from = option == null ? null : option.lang;
         com.mancat.reader.BubbleTranslator.Spot hot = v.spotAt(local[0], local[1], SPOTS.get(v.url()));
         if (hot != null && hot.text != null && !hot.text.trim().isEmpty()) {
-            com.mancat.reader.Trace.at(v.url(), "dokunma: tam sayfa çevirisinden hazır gösterildi: " + hot.source + " => " + hot.text);
+            com.mancat.reader.Trace.at(v.url(), "tap: shown from full page translation: " + hot.source + " => " + hot.text);
             android.graphics.RectF spot = v.viewRect(hot.box);
             spot.offset(rawX - local[0], rawY - local[1]);
             showTranslation(new com.mancat.reader.BubbleTranslator.Result(hot.source, hot.text), spot);
@@ -864,7 +864,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
 
     private void copyTrace() {
         StringBuilder b = new StringBuilder();
-        b.append("MANCAT ÇEVİRİ KAYDI\n");
+        b.append("MANCAT TRANSLATION LOG\n");
         String version = "?";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -873,13 +873,13 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         b.append("zaman: ").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date())).append('\n');
         b.append("uygulama: ").append(version).append(", cihaz: ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
                 .append(", Android ").append(android.os.Build.VERSION.RELEASE).append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(")\n");
-        b.append("seri: ").append(show == null ? "-" : show.title + " (id " + show.id + ", ülke " + show.country + ")").append('\n');
-        b.append("bölüm: ").append(key).append(" | ").append(chapterView == null ? "" : chapterView.getText()).append('\n');
-        b.append("kaynak: ").append(option == null ? "-" : option.source + ", dil " + option.lang + ", kalite " + option.quality).append('\n');
-        b.append("çeviri: ").append(translateOn ? "açık" : "kapalı").append(", mod ").append(trMode == 1 ? "tam sayfa" : "dokunarak")
-                .append(", hedef ").append(target()).append(", çevirmen Google").append('\n');
+        b.append("series: ").append(show == null ? "-" : show.title + " (id " + show.id + ", country " + show.country + ")").append('\n');
+        b.append("chapter: ").append(key).append(" | ").append(chapterView == null ? "" : chapterView.getText()).append('\n');
+        b.append("source: ").append(option == null ? "-" : option.source + ", language " + option.lang + ", kalite " + option.quality).append('\n');
+        b.append("translation: ").append(translateOn ? "on" : "off").append(", mod ").append(trMode == 1 ? "full page" : "dokunarak")
+                .append(", hedef ").append(target()).append(", translator Google").append('\n');
         int at = readingAt();
-        b.append("okunan sayfa: ").append(at + 1).append('/').append(pages.size()).append(", ekran genişliği ").append(width).append(" px\n");
+        b.append("page read: ").append(at + 1).append('/').append(pages.size()).append(", screen width ").append(width).append(" px\n");
         List<Object[]> parts = new ArrayList<>();
         List<Integer> none = new ArrayList<>();
         for (int i = 0; i < pages.size(); i++) {
@@ -890,7 +890,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                 continue;
             }
             List<com.mancat.reader.BubbleTranslator.Spot> mem = SPOTS.get(u);
-            String head = "\n===== SAYFA " + (i + 1) + "/" + pages.size() + (mem != null ? " (bellekte " + mem.size() + " baloncuk)" : "") + " =====\n";
+            String head = "\n===== PAGE " + (i + 1) + "/" + pages.size() + (mem != null ? " (bellekte " + mem.size() + " baloncuk)" : "") + " =====\n";
             parts.add(new Object[]{i, head + tx});
         }
         int cap = 200_000;
@@ -908,11 +908,11 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             chosen.add(p);
         }
         chosen.sort((x, y) -> Integer.compare((int) x[0], (int) y[0]));
-        if (!none.isEmpty()) b.append("kaydı olmayan sayfalar (çevrilmedi ya da geliştirici modu kapalıyken çevrildi): ").append(none).append('\n');
-        if (cut > 0) b.append("uzunluk sınırı yüzünden atlanan sayfa: ").append(cut).append('\n');
+        if (!none.isEmpty()) b.append("pages without log (not translated, or translated with developer mode off): ").append(none).append('\n');
+        if (cut > 0) b.append("pages skipped by length limit: ").append(cut).append('\n');
         for (Object[] p : chosen) b.append((String) p[1]);
         List<String> taps = new ArrayList<>();
-        for (String k : com.mancat.reader.Trace.keys()) if (k.startsWith("dokunma ")) taps.add(k);
+        for (String k : com.mancat.reader.Trace.keys()) if (k.startsWith("tap ")) taps.add(k);
         for (int i = Math.max(0, taps.size() - 20); i < taps.size(); i++) {
             String tx = com.mancat.reader.Trace.text(taps.get(i));
             if (tx == null || b.length() + tx.length() > cap + 40_000) continue;

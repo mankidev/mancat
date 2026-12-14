@@ -122,7 +122,7 @@ public final class App extends Application {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_BACKGROUND && !visible()) com.mancat.image.Images.trim(0);
-        new Thread(() -> AppLog.add("bellek uyarısı " + level + " | " + AppLog.memory()), "mem-log").start();
+        new Thread(() -> AppLog.add("memory warning " + level + " | " + AppLog.memory()), "mem-log").start();
         if (level >= TRIM_MEMORY_UI_HIDDEN) com.mancat.ui.ReaderActivity.trimMemory();
     }
 

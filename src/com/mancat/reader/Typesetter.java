@@ -59,7 +59,7 @@ public final class Typesetter {
     private static final float INF = 1e9f;
     private static final String VOWELS = "aeıioöuüâîûAEIİOÖUÜÂÎÛ";
 
-    public static final String[] FONTS = {"comicneue-tr-bold", "comicneue-tr-bold", "comicneue-tr-bolditalic", "comicneue-tr-bolditalic",
+    public static final String[] FONTS = {"qrames-tr", "qrames-tr", "qrames-tr-italic", "qrames-tr-italic",
             "mali-semibold", "sriracha", "comicrelief-bold", "anton",
             "pangolin", "barlowcondensed-semibold", "oranienbaum", "bigshoulders-bold"};
     static float[][] STATS = {
@@ -280,15 +280,15 @@ public final class Typesetter {
         List<Job> done = new ArrayList<>();
         int bad = 0;
         for (Job j : ready) if (j.bad) bad++;
-        Trace.log("DİZGİ: %d baloncuk, %d kutu, %d balon bulundu, %d iş (%d hazır, %d bozuk), referans punto %d", spots.size(), wanted.size(), pre.size(), jobs.size(), ready.size(), bad, ref);
+        Trace.log("TYPESET: %d bubbles, %d boxes, %d balloons found, %d jobs (%d ready, %d broken), reference size %d", spots.size(), wanted.size(), pre.size(), jobs.size(), ready.size(), bad, ref);
         java.util.Set<BubbleTranslator.Spot> failed = new java.util.HashSet<>();
         long p0 = System.currentTimeMillis();
         for (Job j : ready) if (place(j, fs, paint, ref, placed)) done.add(j);
         else {
             for (Piece p : j.pieces) if (p.spot != null) failed.add(p.spot);
-            if (Trace.active()) Trace.log("  dizgi iş sığmadı/çizilemedi (bozuk=%s, serbest=%s): %s", j.bad, j.free, j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
+            if (Trace.active()) Trace.log("  typeset job did not fit or draw (broken=%s, free=%s): %s", j.bad, j.free, j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
         }
-        Trace.log("  balon işleri çizildi: %d iş, %d ms", ready.size(), System.currentTimeMillis() - p0);
+        Trace.log("  balloon jobs drawn: %d jobs, %d ms", ready.size(), System.currentTimeMillis() - p0);
         for (BubbleTranslator.Spot s : spots) {
             if (placed.contains(s) || s.keep || s.text == null || s.text.trim().isEmpty() || !s.patches.isEmpty()) continue;
             if (s.source.trim().split("\\s+").length < 2 && !s.whole && !failed.contains(s)) continue;
@@ -301,17 +301,17 @@ public final class Typesetter {
             }
             long f1 = System.currentTimeMillis();
             boolean ok = fj != null && place(fj, fs, paint, ref, placed);
-            Trace.log("  balonsuz (serbest) yerleştirme %s (hazırlık %d ms, çizim %d ms): %s", ok ? "OLDU" : fj == null ? "yer bulunamadı" : "sığmadı", f1 - f0, System.currentTimeMillis() - f1, Trace.q(s.text));
+            Trace.log("  free placement without balloon %s (prepare %d ms, draw %d ms): %s", ok ? "OK" : fj == null ? "no space found" : "did not fit", f1 - f0, System.currentTimeMillis() - f1, Trace.q(s.text));
             if (ok) done.add(fj);
         }
         List<BubbleTranslator.Spot> kept = new ArrayList<>();
         for (BubbleTranslator.Spot s : spots) if (placed.contains(s)) {
             s.placed = true;
             kept.add(s);
-            Trace.log("  dizgi YERLEŞTİ %s, %d yama: %s", Trace.r(s.box), s.patches.size(), Trace.q(s.text));
+            Trace.log("  typeset PLACED %s, %d patches: %s", Trace.r(s.box), s.patches.size(), Trace.q(s.text));
         } else {
-            String why = s.keep ? "orijinal metin aynen kaldı (keep)" : s.text == null || s.text.trim().isEmpty() ? "çeviri boş" : "balon/yer bulunamadı ya da sığmadı";
-            Trace.log("  dizgi DIŞI %s (%s): %s => %s", Trace.r(s.box), why, Trace.q(s.source), Trace.q(s.text));
+            String why = s.keep ? "original text kept (keep)" : s.text == null || s.text.trim().isEmpty() ? "empty translation" : "no balloon or space, or did not fit";
+            Trace.log("  typeset SKIPPED %s (%s): %s => %s", Trace.r(s.box), why, Trace.q(s.source), Trace.q(s.text));
         }
         return kept;
     }
@@ -319,6 +319,7 @@ public final class Typesetter {
     private static boolean place(Job j, Typeface[] fs, Paint paint, int ref, java.util.Set<BubbleTranslator.Spot> placed) {
         if (j.bad) return false;
         noWild(j);
+        for (Cell c : j.cells) if (!c.piece.keep && c.text != null && "tr".equals(lang(c.piece.spot).getLanguage())) c.text = BubbleTranslator.abi(c.text);
         for (Cell c : j.cells) if (!c.piece.keep && j.face <= WILD_LAST && c.text != null) c.text = c.text.toUpperCase(lang(c.piece.spot));
         face(paint, fs, j.face, j.slant);
         if (!drawable(paint, j) && j.face != SAFE) {
@@ -347,14 +348,14 @@ public final class Typesetter {
         }
         long t1 = System.currentTimeMillis();
         if (!ok) {
-            if (t1 - t0 > 300 && Trace.active()) Trace.log("  dizgi süre: yerleşim %d ms (sığmadı), %d hücre: %s", t1 - t0, j.cells.size(), j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
+            if (t1 - t0 > 300 && Trace.active()) Trace.log("  typeset time: layout %d ms (did not fit), %d cells: %s", t1 - t0, j.cells.size(), j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
             return false;
         }
         balance(j, paint);
         long t2 = System.currentTimeMillis();
         byte[] png = render(j, paint);
         long t3 = System.currentTimeMillis();
-        if (t3 - t0 > 300 && Trace.active()) Trace.log("  dizgi süre: yerleşim %d ms, denge %d ms, çizim %d ms, %d hücre, alan %dx%d: %s", t1 - t0, t2 - t1, t3 - t2, j.cells.size(), j.b == null ? 0 : j.b.w, j.b == null ? 0 : j.b.h, j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
+        if (t3 - t0 > 300 && Trace.active()) Trace.log("  typeset time: layout %d ms, balance %d ms, draw %d ms, %d cells, area %dx%d: %s", t1 - t0, t2 - t1, t3 - t2, j.cells.size(), j.b == null ? 0 : j.b.w, j.b == null ? 0 : j.b.h, j.pieces.isEmpty() ? "-" : Trace.q(j.pieces.get(0).text));
         if (png == null) return false;
         BubbleTranslator.Spot lead = j.pieces.get(0).spot;
         for (Piece p : j.pieces) if (!p.keep && p.spot != null) {
@@ -1442,7 +1443,7 @@ public final class Typesetter {
         if (hs.size() >= 6 && c.cap > mid * 1.6f) {
             float was = c.cap;
             c.cap = Math.round(mid * 1.15f);
-            if (Trace.active()) Trace.log("  harf boyu düzeltildi (satırlar birbirine değiyor olabilir): %.0f -> %.0f px: %s", was, (float) c.cap, Trace.q(c.piece.text));
+            if (Trace.active()) Trace.log("  letter size fixed (lines may touch): %.0f -> %.0f px: %s", was, (float) c.cap, Trace.q(c.piece.text));
         }
         big.sort((p, q) -> Integer.compare(p[1] + p[3], q[1] + q[3]));
         List<Float> rows = new ArrayList<>();
@@ -1536,7 +1537,7 @@ public final class Typesetter {
         if ("comic".equals(cls) && !upper) cls = "rounded";
         String t = source.trim();
         if (t.startsWith("[") && t.endsWith("]")) cls = "condensed";
-        String name = "italic".equals(cls) ? "comicneue-tr-bolditalic" : "comic".equals(cls) ? "comicrelief-bold" : "rounded".equals(cls) || "hand".equals(cls) ? "pangolin"
+        String name = "italic".equals(cls) ? "qrames-tr-italic" : "comic".equals(cls) ? "comicrelief-bold" : "rounded".equals(cls) || "hand".equals(cls) ? "pangolin"
                 : "condensed".equals(cls) ? "bigshoulders-bold" : "serif".equals(cls) ? "oranienbaum" : null;
         if (name == null) return;
         int f = Arrays.asList(FONTS).indexOf(name);
@@ -1674,7 +1675,7 @@ public final class Typesetter {
         return new float[]{width, weight, lean, cap, caps ? 1 : 0, narrow, aspects.size(), rows};
     }
 
-    private static final String[] CANDIDATES = {"comicneue-tr-bold", "comicneue-tr-bolditalic", "comicrelief-bold", "pangolin", "bigshoulders-bold",
+    private static final String[] CANDIDATES = {"qrames-tr", "qrames-tr-italic", "comicrelief-bold", "pangolin", "bigshoulders-bold",
             "oranienbaum", "mali-semibold", "anton", "barlowcondensed-semibold"};
 
     static float[] sample(Typeface face, String source, int cap, int rows) {
@@ -1749,7 +1750,7 @@ public final class Typesetter {
         }
         if (letters < 4) return -1;
         if (ft[2] > 3.5f) {
-            if (Trace.active()) Trace.log("  font eşleşme: eğik (eğim %.1f°): %s", ft[2], Trace.q(source));
+            if (Trace.active()) Trace.log("  font match: italic (slant %.1f°): %s", ft[2], Trace.q(source));
             return WILD_LAST;
         }
         int cap = Math.round(ft[3]);
@@ -1775,7 +1776,7 @@ public final class Typesetter {
             }
         }
         if (best > 0 && home - bestD < 1f) best = 0;
-        if (Trace.active() && best >= 0) Trace.log("  font eşleşme: %s (fark %.2f, comicneue %.2f): %s", FONTS[best], bestD, home, Trace.q(source));
+        if (Trace.active() && best >= 0) Trace.log("  font match: %s (diff %.2f, home %.2f): %s", FONTS[best], bestD, home, Trace.q(source));
         return best;
     }
 
@@ -1813,7 +1814,7 @@ public final class Typesetter {
             return new int[]{m, plain, m == 0 && caps && ft[2] <= 3.5f && ft[1] >= 0.14f ? 1 : 0, slant ? 1 : 0, 1};
         }
         if (ft[2] > 3.5f) {
-            if (Trace.active()) Trace.log("  font: eğik (eğim %.1f°): %s", ft[2], Trace.q(source));
+            if (Trace.active()) Trace.log("  font: italic (slant %.1f°): %s", ft[2], Trace.q(source));
             return new int[]{WILD_LAST, WILD_LAST, 0, 1};
         }
         float width = ft[0];
@@ -2799,7 +2800,7 @@ public final class Typesetter {
         float asc = Math.min(-fm.ascent, Math.max(size * 0.5f, -ib.top));
         float desc = Math.min(fm.descent, Math.max(0f, ib.bottom));
         float full = -fm.ascent + fm.descent;
-        int lh = pitch > 0 ? Math.max(Math.round((asc + desc) * 1.18f), Math.round(pitch * size)) : Math.round(Math.min(full * 0.98f, (asc + desc) * 1.15f));
+        int lh = (pitch > 0 ? Math.max(Math.round((asc + desc) * 1.18f), Math.round(pitch * size)) : Math.round(Math.min(full * 0.98f, (asc + desc) * 1.15f))) + 1;
         if (lh < 2) return null;
         float margin = Math.max(Math.max(2f, size * 0.12f + 1), Math.min(room * 0.85f, size * 0.8f));
         float m2 = margin * margin;

@@ -185,7 +185,7 @@ public class FeedApiSource extends BaseSource {
                 if (num.isEmpty()) ch.name = title.isEmpty() ? "Oneshot" : title;
                 else ch.name = "Ch. " + num + (title.isEmpty() ? "" : " - " + title);
                 ch.dateUploaded = date(a.get("publishAt").str(""));
-                ch.number = Chapter.parseNumber(num.isEmpty() ? ch.name : "Ch. " + num, ch.url);
+                ch.number = num.isEmpty() ? 0f : Math.max(0f, Chapter.parseNumber("Ch. " + num, ""));
                 out.add(ch);
             }
             offset += data.size();
@@ -201,6 +201,13 @@ public class FeedApiSource extends BaseSource {
         String hash = root.path("chapter", "hash").str("");
         if (base.isEmpty() || hash.isEmpty()) throw new IOException("no pages for " + chapter.url);
         List<String> out = new ArrayList<String>();
+        if (com.mancat.app.Data.saving()) {
+            for (Json f : root.path("chapter", "dataSaver").array()) {
+                String file = f.str("");
+                if (!file.isEmpty()) out.add(base + "/data-saver/" + hash + "/" + file);
+            }
+            if (!out.isEmpty()) return out;
+        }
         for (Json f : root.path("chapter", "data").array()) {
             String file = f.str("");
             if (!file.isEmpty()) out.add(base + "/data/" + hash + "/" + file);

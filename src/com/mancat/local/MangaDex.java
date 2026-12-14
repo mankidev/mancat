@@ -116,6 +116,45 @@ public final class MangaDex {
         }
     }
 
+    private static final Map<Integer, List<String>> LANGS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static List<String> languages(int anilist, List<String> titles) {
+        List<String> hit = LANGS.get(anilist);
+        if (hit != null) return hit;
+        java.util.Set<String> want = new java.util.HashSet<>();
+        for (String t : titles) if (t != null && !flat(t).isEmpty()) want.add(flat(t));
+        int tries = 0;
+        for (String t : titles) {
+            if (t == null || !t.matches(".*[A-Za-z].*")) continue;
+            if (++tries > 3) break;
+            try {
+                String url = API + "/manga?limit=10&order[relevance]=desc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&title="
+                        + java.net.URLEncoder.encode(t, "UTF-8");
+                for (Object o : J.a(get(url), "data")) {
+                    JsonObject a = J.o(o, "attributes");
+                    String al = J.s(J.o(a, "links"), "al");
+                    boolean same = String.valueOf(anilist).equals(al);
+                    if (!same && al == null) {
+                        for (Object v : J.o(a, "title").values()) same |= want.contains(flat(String.valueOf(v)));
+                        for (Object x : J.a(a, "altTitles")) for (Object v : ((JsonObject) x).values()) same |= want.contains(flat(String.valueOf(v)));
+                    }
+                    if (!same) continue;
+                    List<String> out = new java.util.ArrayList<>();
+                    for (Object l : J.a(a, "availableTranslatedLanguages")) if (l != null) out.add(String.valueOf(l));
+                    LANGS.put(anilist, out);
+                    return out;
+                }
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String flat(String t) {
+        return t.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+
     static com.grack.nanojson.JsonArray titleSearch(String text) throws IOException {
         String url = API + "/manga?limit=10&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&title="
                 + java.net.URLEncoder.encode(text, "UTF-8");
@@ -246,6 +285,53 @@ public final class MangaDex {
                 + "&createdAtSince=" + since + "&contentRating[]=safe&contentRating[]=suggestive" + (adult ? "&contentRating[]=erotica" : "");
         com.grack.nanojson.JsonArray out = J.a(get(url), "data");
         for (Object o : out) if (J.s(o, "id") != null) store.put("mdm1:" + J.s(o, "id"), o);
+        return out;
+    }
+
+    private static final Map<String, String> BACK = new java.util.HashMap<>();
+
+    static {
+        for (Map.Entry<String, String> e : TAGS.entrySet()) BACK.put(e.getValue(), e.getKey());
+        BACK.put("Female Harem", "Harem");
+        BACK.put("Male Harem", "Reverse Harem");
+        BACK.put("Murim", "Martial Arts");
+        BACK.put("Cultivation", "Wuxia");
+        BACK.put("Ghost", "Ghosts");
+        BACK.put("Demons", "Demons");
+    }
+
+    private static JsonObject tagIds(Store store) throws IOException {
+        Object hit = store.get("mdtags1", 30L * 86400);
+        if (hit instanceof JsonObject) return (JsonObject) hit;
+        JsonObject out = new JsonObject();
+        for (Object t : J.a(get(API + "/manga/tag"), "data")) {
+            String name = J.s(J.o(J.o(t, "attributes"), "name"), "en");
+            if (name != null && J.s(t, "id") != null) out.put(name.toLowerCase(java.util.Locale.ROOT), J.s(t, "id"));
+        }
+        if (!out.isEmpty()) store.put("mdtags1", out);
+        return out;
+    }
+
+    static com.grack.nanojson.JsonArray byTags(Store store, List<String> names, String lang, int page, boolean adult, boolean[] more) throws IOException {
+        JsonObject ids = tagIds(store);
+        StringBuilder url = new StringBuilder(API + "/manga?limit=30&offset=" + (Math.max(1, page) - 1) * 30
+                + "&includes[]=cover_art&includes[]=author&includes[]=artist&order[followedCount]=desc"
+                + "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica" + (adult ? "&contentRating[]=pornographic" : ""));
+        for (String n : names) {
+            String md = BACK.containsKey(n) ? BACK.get(n) : n;
+            String id = J.s(ids, md.toLowerCase(java.util.Locale.ROOT));
+            if (id == null) return null;
+            url.append("&includedTags[]=").append(id);
+        }
+        url.append("&excludedTags[]=5920b825-4181-4a17-beeb-9918b0ff7a30");
+        for (String t : MINOR_TAGS) url.append("&excludedTags[]=").append(t);
+        if (lang == null) url.append("&originalLanguage[]=ja&originalLanguage[]=ko&originalLanguage[]=zh&originalLanguage[]=zh-hk");
+        else if (lang.equals("zh")) url.append("&originalLanguage[]=zh&originalLanguage[]=zh-hk");
+        else url.append("&originalLanguage[]=").append(lang);
+        Object r = get(url.toString());
+        com.grack.nanojson.JsonArray out = J.a(r, "data");
+        for (Object o : out) if (J.s(o, "id") != null) store.put("mdm1:" + J.s(o, "id"), o);
+        more[0] = (Math.max(1, page) - 1) * 30 + out.size() < J.i(r, "total", 0);
         return out;
     }
 

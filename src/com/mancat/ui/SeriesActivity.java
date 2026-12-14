@@ -33,6 +33,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private Show show;
+    private boolean findParked;
+    private TagSheet tagSheet;
     private Ui.Button follow;
     private Ui.Button playButton;
     private ScrollView scroller;
@@ -75,18 +77,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     @Override
     protected void onCreate(Bundle state) {
-        LoadLog.start("seri " + getIntent().getIntExtra("id", 0));
+        LoadLog.start("series " + getIntent().getIntExtra("id", 0));
         Finder.TRACE = com.mancat.app.App.prefs().dev() ? LoadLog::mark : null;
         super.onCreate(state);
-        LoadLog.mark("super.onCreate bitti");
+        LoadLog.mark("super.onCreate done");
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        LoadLog.mark("yön ayarlandı");
+        LoadLog.mark("orientation set");
         heroOpen[0] = getIntent().getBooleanExtra("expanded", false);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
         setContentView(root);
-        LoadLog.mark("pencere hazır");
+        LoadLog.mark("window ready");
         load();
     }
 
@@ -99,6 +101,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             if (cached.info != null && cached.info.later) FRONT.execute(() -> {
                 try {
                     App.api().similar(cached);
+                    LoadLog.mark("similar series ready: " + cached.info.similarTrace);
                 } catch (Exception ignored) {
                 }
             });
@@ -106,12 +109,13 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             return;
         }
         Show preview = PREVIEW.get(id);
+        FRONT.execute(() -> App.api().warmSimilar(id));
         java.util.concurrent.Future<Show> quick = FRONT.submit(() -> {
             Show got = patient(id);
             if (got.info != null && got.info.later) FRONT.execute(() -> {
                 try {
                     App.api().similar(got);
-                    LoadLog.mark("benzer seriler hazır");
+                    LoadLog.mark("similar series ready: " + got.info.similarTrace);
                 } catch (Exception ignored) {
                 }
             });
@@ -120,7 +124,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         if (quick.isDone()) {
             try {
                 Show fast = quick.get();
-                LoadLog.mark("seri bilgisi hemen geldi, önizleme atlandı");
+                LoadLog.mark("series info arrived at once, preview skipped");
                 render(fast, true);
                 return;
             } catch (Exception ignored) {
@@ -137,19 +141,19 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         FRONT.execute(() -> {
             try {
                 Show s = quick.get();
-                LoadLog.mark(s.light ? "seri bilgisi önbellekten, AniList kısıtlı" : "seri bilgisi indirildi");
+                LoadLog.mark(s.light ? "series info from cache, AniList limited" : "series info downloaded");
                 main.post(() -> {
                     if (!isFinishing()) render(s, true);
                 });
                 if (s.light) {
                     try {
                         Show full = complete(id);
-                        LoadLog.mark("seri bilgisi tamamlandı");
+                        LoadLog.mark("series info completed");
                         main.post(() -> {
                             if (!isFinishing()) render(full, true);
                         });
                     } catch (Exception e) {
-                        LoadLog.mark("seri bilgisi tamamlanamadı: " + e.getMessage());
+                        LoadLog.mark("series info incomplete: " + e.getMessage());
                     }
                 }
             } catch (Exception e) {
@@ -294,7 +298,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             try {
                 return fetch(id, first);
             } catch (java.io.IOException e) {
-                LoadLog.mark("seri bilgisi alınamadı: " + e.getClass().getSimpleName() + " " + e.getMessage() + (System.currentTimeMillis() > until ? ", vazgeçildi" : ", 3 sn sonra yeniden"));
+                LoadLog.mark("series info failed: " + e.getClass().getSimpleName() + " " + e.getMessage() + (System.currentTimeMillis() > until ? ", gave up" : ", retry in 3 s"));
                 if (isFinishing() || System.currentTimeMillis() > until) throw e;
                 first = false;
                 Thread.sleep(3000);
@@ -319,6 +323,11 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     @Override
     public void onBackPressed() {
+        if (tagSheet != null) {
+            TagSheet t = tagSheet;
+            tagSheet = null;
+            if (t.close()) return;
+        }
         if (people != null && people.back()) return;
         if (gallery != null && gallery.back()) return;
         if (grow != null && grow.open) grow.collapse();
@@ -326,7 +335,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     private void render(Show s, boolean full) {
-        LoadLog.mark(full ? "tam bilgi geldi, çiziliyor" : "önizleme çiziliyor");
+        LoadLog.mark(full ? "full info arrived, drawing" : "drawing preview");
+        if (full && s.info != null && !s.info.later && s.info.similarTrace != null && s != show) LoadLog.mark("similar series ready: " + s.info.similarTrace);
         Grow was = grow != null && grow.open ? grow : null;
         int pagerX = was != null && was.pager != null ? was.pager.getScrollX() : 0;
         if (was != null && was.anim != null) was.anim.cancel();
@@ -342,8 +352,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         View page = buildPhone();
         long b2 = SystemClock.uptimeMillis();
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
-        LoadLog.mark("sayfa kuruldu " + (SystemClock.uptimeMillis() - b0) + " ms (eskiyi silme " + (b1 - b0) + ", kurma " + (b2 - b1) + ", ekleme " + (SystemClock.uptimeMillis() - b2) + ")");
-        LoadLog.measureNextFrame(root, full ? "tam sayfa" : "önizleme");
+        LoadLog.mark("page built " + (SystemClock.uptimeMillis() - b0) + " ms (clear old " + (b1 - b0) + ", build " + (b2 - b1) + ", attach " + (SystemClock.uptimeMillis() - b2) + ")");
+        LoadLog.measureNextFrame(root, full ? "full page" : "preview");
         if (gallery != null) gallery.attach();
         if (was != null && grow != null) {
             Grow g = grow;
@@ -426,7 +436,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     @Override
     public void update(Finder.Result r) {
-        LoadLog.mark("kaynak sonucu geldi: " + r.searched + "/" + r.total + " site tarandı, " + r.entries.size() + " bölüm" + (r.done ? ", bitti" : ""));
+        LoadLog.mark("source result: " + r.searched + "/" + r.total + " sites searched, " + r.entries.size() + " chapters" + (r.done ? ", done" : ""));
         latest = r;
         main.post(() -> {
             if (posted) return;
@@ -449,7 +459,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     private void drawLatest() {
-        LoadLog.mark("bölüm listesi çiziliyor");
+        LoadLog.mark("drawing chapter list");
         posted = false;
         if (isFinishing() || show == null || latest == null) return;
         if (!shown) {
@@ -459,7 +469,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         result = latest;
         String sg = sig(latest);
         if (sg.equals(lastSig)) {
-            LoadLog.mark("bölüm listesi aynı, çizilmedi");
+            LoadLog.mark("chapter list unchanged, not drawn");
             if (peek != null) peek.update(latest);
             return;
         }
@@ -467,8 +477,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         lastDraw = SystemClock.uptimeMillis();
         lastCount = latest.entries.size();
         fillChapters();
-        LoadLog.mark("bölüm listesi kuruldu " + (SystemClock.uptimeMillis() - lastDraw) + " ms, " + latest.entries.size() + " bölüm");
-        LoadLog.measureNextFrame(root, "bölüm listesi");
+        LoadLog.mark("chapter list built " + (SystemClock.uptimeMillis() - lastDraw) + " ms, " + latest.entries.size() + " chapters");
+        LoadLog.measureNextFrame(root, "chapter list");
         updatePlay();
         if (peek != null) peek.update(latest);
     }
@@ -482,7 +492,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         Runnable r = pendingRest;
         pendingRest = null;
         if (r != null) {
-            LoadLog.mark("alt bölümler ekleniyor");
+            LoadLog.mark("adding lower sections");
             r.run();
         }
         if (grow != null && show != null && !partial) grow.warmGallery();
@@ -496,7 +506,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     @Override
     public void onEnterAnimationComplete() {
         super.onEnterAnimationComplete();
-        LoadLog.mark("açılış animasyonu bitti");
+        LoadLog.mark("opening animation done");
         runRest();
     }
 
@@ -507,10 +517,23 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        if (show == null || isFinishing()) return;
+        Finder.forget(this);
+        Finder.park(show.id);
+        findParked = true;
+    }
+
+    @Override
     protected void onRestart() {
         super.onRestart();
-        LoadLog.mark("sayfaya geri dönüldü");
-        LoadLog.measureNextFrame(root, "geri dönüş");
+        if (findParked && show != null) {
+            findParked = false;
+            Finder.find(show, this);
+        }
+        LoadLog.mark("returned to page");
+        LoadLog.measureNextFrame(root, "return");
     }
 
     @Override
@@ -700,18 +723,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, -1, 1);
         sl.setMarginStart(Ui.dp(this, 14));
         row.addView(side, sl);
-        LoadLog.lap("kapak");
+        LoadLog.lap("cover");
         header(side);
-        LoadLog.lap("başlık");
+        LoadLog.lap("title");
 
         LinearLayout buttons = buttons();
         buttons.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
         LinearLayout.LayoutParams btl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 48));
         btl.topMargin = Ui.dp(this, 16);
         top0.addView(buttons, btl);
-        LoadLog.lap("butonlar");
+        LoadLog.lap("buttons");
         View chips = chips();
-        LoadLog.lap("etiketler");
+        LoadLog.lap("tags");
         LinearLayout.LayoutParams chl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 32));
         chl.topMargin = Ui.dp(this, 14);
         top0.addView(chips, chl);
@@ -771,7 +794,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             });
         }
 
-        LoadLog.lap("açıklama");
+        LoadLog.lap("description");
         LinearLayout noteBox = new LinearLayout(this);
         noteBox.setGravity(Gravity.CENTER_VERTICAL);
         chapterNote = Ui.line(this, 18, 600, Ui.WHITE);
@@ -825,10 +848,10 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         }
         body.addView(chapterSkeleton, new LinearLayout.LayoutParams(-1, -2));
         chapterPlaced = false;
-        LoadLog.lap("üst kısım");
+        LoadLog.lap("header");
         if (result == null) result = Finder.last(show.id);
         fillChapters();
-        LoadLog.lap("bölümler");
+        LoadLog.lap("chapters");
         int gen = ++builds;
         Show built = show;
         boolean part = partial;
@@ -840,18 +863,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                 if (gallery == null || gallery.id != built.id) gallery = new Gallery(this, built, root);
                 if (gallery.box.getParent() != null) ((android.view.ViewGroup) gallery.box.getParent()).removeView(gallery.box);
                 body.addView(gallery.box);
-                LoadLog.lap("galeri");
+                LoadLog.lap("gallery");
             }
             peek = null;
             if (Peek.wanted(built)) {
                 peek = new Peek(this, built);
                 body.addView(peek.box);
                 peek.update(result);
-                LoadLog.lap("göz atma");
+                LoadLog.lap("browse");
             }
             if (built.info != null && !part) {
                 body.addView(new Stacks(this, built).box);
-                LoadLog.lap("listeler");
+                LoadLog.lap("lists");
             }
             LoadLog.laps();
             if (built.info != null && !part) body.postOnAnimation(() -> {
@@ -862,14 +885,14 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                     body.addView(people);
                     reveal(people, "cast");
                 }
-                LoadLog.lap("karakterler");
+                LoadLog.lap("characters");
                 LoadLog.laps();
                 body.postOnAnimation(() -> {
                     if (gen != builds || isFinishing()) return;
                     LoadLog.lap(null);
                     Details more = new Details(this, built);
                     more.similar(body);
-                    LoadLog.lap("benzerler");
+                    LoadLog.lap("similar");
                     LoadLog.laps();
                     scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
                         if (!more.wantsMore() || scroll.getChildCount() == 0) return;
@@ -1505,6 +1528,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         }
         java.util.List<String> tags = new java.util.ArrayList<>();
         tags.add(show.kind());
+        if ("ONE_SHOT".equals(show.format)) tags.add("One-Shot");
         for (String g : show.genres) if (!tags.contains(g)) tags.add(g);
         for (String g : tags) chip(row, g);
         java.util.List<String> topics = new java.util.ArrayList<>();
@@ -1535,7 +1559,14 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         c.setBackground(Ui.round(this, 0x2EFFFFFF, 8));
         c.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("query", "#" + g)));
+                .putExtra("query", "#" + g).putExtra("from", show.id)));
+        c.setOnLongClickListener(v -> {
+            if (tagSheet != null) tagSheet.close();
+            tagSheet = TagSheet.open(this, root, g, () -> startActivity(new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("query", "#" + g).putExtra("from", show.id)));
+            return true;
+        });
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 32));
         if (row.getChildCount() > 0) cl.setMarginStart(Ui.dp(this, 8));
         row.addView(c, cl);
@@ -1646,7 +1677,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             return;
         }
         Finder.Entry e = target();
-        playButton.setText(e == null || e == result.first() ? com.mancat.app.L.t("Start reading") : com.mancat.app.L.f("Continue: episode %s", e.key));
+        playButton.setText(e == null || e == result.first() ? com.mancat.app.L.t("Start reading") : com.mancat.app.L.f("Continue: chapter %s", e.key));
     }
 
     private void readNext() {
@@ -1663,6 +1694,15 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         ReaderActivity.open(this, show.id, e == null ? null : e.key, e == null ? 0 : App.prefs().page(show.id, e.key));
     }
 
+    private static String languageNames(java.util.List<String> codes) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String c : codes) {
+            String n = java.util.Locale.forLanguageTag(c).getDisplayLanguage(com.mancat.app.L.locale());
+            if (!n.isEmpty()) out.add(n);
+        }
+        return android.text.TextUtils.join(", ", out);
+    }
+
     private void fillChapters() {
         if (chapterList == null) return;
         Finder.Result r = result;
@@ -1674,7 +1714,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         if (newestFirst) java.util.Collections.reverse(chapterItems);
         chapterAdapter.notifyDataSetChanged();
         if (done || count > 0) retrying = false;
-        boolean waiting = count == 0 && !done && !retrying;
+        boolean elsewhere = r != null && r.elsewhere != null;
+        boolean waiting = count == 0 && !done && !retrying && !elsewhere;
         chapterSkeleton.setVisibility(waiting ? View.VISIBLE : View.GONE);
         noteSkeleton.setVisibility(waiting ? View.VISIBLE : View.GONE);
         chapterNote.setVisibility(waiting ? View.GONE : View.VISIBLE);
@@ -1685,13 +1726,21 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             sortRetry = retry;
             chapterSort.setImageResource(retry ? R.drawable.ic_rotate_cw : R.drawable.ic_arrow_up_down);
         }
+        if (count == 0 && elsewhere && !retrying && (!done || r.blocked == 0)) {
+            String langs = languageNames(r.elsewhere);
+            chapterNote.setText(!done ? com.mancat.app.L.f("Not translated to your language or English yet. Searching other sites (%s/%s)", r.searched, r.total)
+                    : langs.isEmpty() ? com.mancat.app.L.t("Not translated to your language or English yet.")
+                    : com.mancat.app.L.f("Not translated to your language or English. MangaDex has it in: %s", langs));
+            setBoxHeight(0);
+            return;
+        }
         if (count == 0) {
             chapterNote.setText(!done ? (retrying ? com.mancat.app.L.t("Searching again") : "") : r.blocked > 0 ? com.mancat.app.L.t("This series may be blocked in your country. Try again with a VPN.")
                     : com.mancat.app.L.t("No chapters found for this series"));
             setBoxHeight(0);
             return;
         }
-        chapterNote.setText(com.mancat.app.L.f("%s episodes", count));
+        chapterNote.setText(com.mancat.app.L.f("%s chapters", count));
         setBoxHeight(Math.min(VISIBLE_ROWS, count) * rowHeight());
         if (!chapterPlaced) {
             chapterPlaced = true;

@@ -229,19 +229,19 @@ public final class BubbleTranslator {
     private static final java.util.concurrent.atomic.AtomicInteger TAPS = new java.util.concurrent.atomic.AtomicInteger();
 
     public static Result translate(BubbleFinder.Region region, String lang, String from, String known, NameGuard guard) throws IOException {
-        Trace.Book book = Trace.open("dokunma " + TAPS.incrementAndGet());
+        Trace.Book book = Trace.open("tap " + TAPS.incrementAndGet());
         Trace.Book was = Trace.current();
         Trace.attach(book);
         long t0 = System.currentTimeMillis();
         try {
-            Trace.log("DOKUNARAK ÇEVİRİ: bölge x=%d y=%d %dx%d, baloncuk=%s, hedef=%s, kaynak dil=%s",
+            Trace.log("TAP TRANSLATION: area x=%d y=%d %dx%d, bubble=%s, target=%s, source language=%s",
                     region.x, region.y, region.crop.getWidth(), region.crop.getHeight(), region.bubble, lang, from);
-            Trace.log("önceden okunan metin (sayfa OCR'ından): %s", known == null ? "yok" : Trace.q(known));
+            Trace.log("text read earlier (page OCR): %s", known == null ? "none" : Trace.q(known));
             Result r = tapOnce(region, lang, from, known, guard);
-            Trace.log("SONUÇ (%d ms): %s => %s", System.currentTimeMillis() - t0, Trace.q(r.original), Trace.q(r.translated));
+            Trace.log("RESULT (%d ms): %s => %s", System.currentTimeMillis() - t0, Trace.q(r.original), Trace.q(r.translated));
             return r;
         } catch (IOException | RuntimeException e) {
-            Trace.log("HATA (%d ms): %s", System.currentTimeMillis() - t0, Trace.err(e));
+            Trace.log("ERROR (%d ms): %s", System.currentTimeMillis() - t0, Trace.err(e));
             throw e;
         } finally {
             Trace.attach(was);
@@ -253,7 +253,7 @@ public final class BubbleTranslator {
         String text = known != null ? known : read(region, from);
         if (text.isEmpty()) throw new Failure(NO_TEXT, "no text");
         String clean = tidy(text, from);
-        Trace.log("ML Kit metni: %s, temiz: %s", Trace.q(text), Trace.q(clean));
+        Trace.log("ML Kit text: %s, clean: %s", Trace.q(text), Trace.q(clean));
         String out = guarded(clean, lang, guard);
         if (shouting(text)) out = out.toUpperCase(Locale.forLanguageTag(lang));
         return new Result(text, plain(out, lang));
@@ -276,27 +276,27 @@ public final class BubbleTranslator {
         Trace.Book was = Trace.current();
         Trace.attach(book);
         try {
-            Trace.log("SAYFA %s", url);
-            Trace.log("girdi: %dx%d px, %d parça, hedef=%s, kaynak dil=%s, ülke=%s, stil=%s, rtl=%s, arka plan=%s",
+            Trace.log("PAGE %s", url);
+            Trace.log("input: %dx%d px, %d parts, target=%s, source language=%s, country=%s, style=%s, rtl=%s, background=%s",
                     t.width, t.height, t.parts.size(), lang, from, country, style.id, rtl, Boolean.TRUE.equals(BACKGROUND.get()));
             Trace.log("engine: " + (Gemini.enabled() ? "Gemini+Google" : "Google") + ", names=%d, character name guard=%s",
-                    names == null ? 0 : names.size(), guard == null || guard.isEmpty() ? "yok" : "var");
+                    names == null ? 0 : names.size(), guard == null || guard.isEmpty() ? "no" : "yes");
             java.io.File f = url == null ? null : file(url, lang, style, from);
             if (f != null) FILES.put(url, f);
             List<Spot> raw = f == null ? null : load(f);
             if (raw != null) {
-                Trace.log("ÖNBELLEK: diskten yüklendi (%s), %d baloncuk, yaş %d dk%s", f.getName(), raw.size(),
+                Trace.log("CACHE: loaded from disk (%s), %d bubbles, age %d min%s", f.getName(), raw.size(),
                         (System.currentTimeMillis() - f.lastModified()) / 60000, Trace.spots(raw));
                 if (book != null) Trace.paste(url, readLog(f));
             } else {
-                Trace.log("önbellek: yok, sıfırdan çevriliyor");
+                Trace.log("cache: none, translating from scratch");
                 List<Object[]> log = new ArrayList<>();
                 PREPPED.set(log);
                 PAGE_URL.set(url);
                 try {
                     raw = fresh(t, style, lang, from, names, rtl, before, guard);
                 } catch (IOException | RuntimeException e) {
-                    Trace.log("HATA: çeviri düştü: %s", Trace.err(e));
+                    Trace.log("ERROR: translation failed: %s", Trace.err(e));
                     throw e;
                 } finally {
                     PREPPED.remove();
@@ -306,12 +306,12 @@ public final class BubbleTranslator {
                     keepSheet(url, log);
                 } catch (RuntimeException | OutOfMemoryError ignored) {
                 }
-                Trace.log("çeviri sonucu: %d baloncuk, önbelleğe %s%s", raw.size(), f != null ? "yazıldı" : "yazılmadı (depo yok)", Trace.spots(raw));
+                Trace.log("translation result: %d bubbles, cache %s%s", raw.size(), f != null ? "written" : "not written (no storage)", Trace.spots(raw));
                 if (f != null) save(f, raw);
             }
             for (Spot s : raw) s.lang = lang == null ? "" : lang;
             List<Spot> out = raw.isEmpty() ? raw : Typesetter.apply(t, raw);
-            Trace.log("BİTTİ: dizgiye giden %d, ekrana konan %d", raw.size(), out.size());
+            Trace.log("DONE: sent to typesetting %d, placed on screen %d", raw.size(), out.size());
             if (book != null && f != null && f.isFile()) writeLog(f, Trace.text(url));
             return out;
         } finally {
@@ -330,7 +330,7 @@ public final class BubbleTranslator {
     }
 
     private static void writeLog(java.io.File f, String text) {
-        if (text == null || text.contains("ÖNBELLEK: diskten")) return;
+        if (text == null || text.contains("CACHE: loaded from disk")) return;
         try {
             java.nio.file.Files.write(new java.io.File(f.getPath() + ".log").toPath(), text.getBytes(StandardCharsets.UTF_8));
         } catch (IOException ignored) {
@@ -446,10 +446,10 @@ public final class BubbleTranslator {
             List<Spot> all = scan(t, soft, from);
             for (Spot s : all) {
                 if (!junk(s.source, names)) got.add(s);
-                else Trace.log("OCR ele (çöp/isim/kredi): %s %s", Trace.r(s.box), Trace.q(s.source));
+                else Trace.log("OCR dropped (junk/name/credit): %s %s", Trace.r(s.box), Trace.q(s.source));
             }
             order(got, rtl);
-            Trace.log("OCR bitti: %d ms, ham %d, temiz %d (sıra %s)%s", System.currentTimeMillis() - t0, all.size(), got.size(), rtl ? "sağdan sola" : "soldan sağa", Trace.spots(got));
+            Trace.log("OCR done: %d ms, raw %d, clean %d (order %s)%s", System.currentTimeMillis() - t0, all.size(), got.size(), rtl ? "right to left" : "left to right", Trace.spots(got));
             return got;
         };
         read = Trace.wrap(read);
@@ -467,16 +467,18 @@ public final class BubbleTranslator {
         for (int k = 0; k < seen.size(); k++) {
             Spot s = seen.get(k);
             if (eastern && repeatedSound(s.source)) {
-                Trace.log("OCR artığı atlandı (katakana ses efekti): %s", Trace.q(s.source));
+                Trace.log("OCR leftover skipped (katakana sound effect): %s", Trace.q(s.source));
                 spots.remove(s);
                 continue;
             }
             if (eastern && cjkCount(s.source) >= 2) continue;
             boolean joined = k + 1 < seen.size() && LEAD_DOTS.matcher(seen.get(k + 1).source).find();
             String bare = s.source.trim().replaceAll("[^A-Za-z]", "");
-            boolean said = english(from) && bare.length() >= 3 && s.box.height() < t.width * 0.04f && Words.known(bare);
+            String stem = s.source.trim().replaceAll("['’].*$", "").replaceAll("[^A-Za-z]", "");
+            boolean word = bare.length() >= 3 && (Words.known(bare) || stem.length() >= 3 && Words.known(stem)) || TINY.contains(bare.toLowerCase(Locale.ROOT));
+            boolean said = english(from) && s.box.height() < t.width * 0.04f && word;
             if (!joined && !said && letters(s.source) < 8 && !s.source.trim().matches("(?s).*\\s.*|.*[!?.…,]$")) {
-                Trace.log("OCR artığı atlandı (kısa tek kelime, ses efekti olabilir): %s", Trace.q(s.source));
+                Trace.log("OCR leftover skipped (short single word, may be a sound effect): %s", Trace.q(s.source));
                 spots.remove(s);
             }
         }
@@ -484,6 +486,9 @@ public final class BubbleTranslator {
         keepScan(url, spots);
         return spots;
     }
+
+    private static final java.util.Set<String> TINY = new java.util.HashSet<>(java.util.Arrays.asList(
+            "no", "do", "as", "is", "it", "me", "my", "so", "go", "up", "we", "he", "be", "to", "if", "or", "of", "in", "on", "at", "by", "us", "an", "am", "ok", "i"));
 
     private static final java.util.Map<String, Bitmap> SHEETS = new java.util.LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
         @Override
@@ -683,7 +688,7 @@ public final class BubbleTranslator {
         List<String> src = made.src;
         List<boolean[]> dots = made.dots;
         List<String> detected = new ArrayList<>();
-        Trace.log("metin çevirisi: %d baloncuk -> %d zincir (bitişik cümleler birleşir)", spots.size(), chains.size());
+        Trace.log("text translation: %d bubbles -> %d chains (adjacent sentences joined)", spots.size(), chains.size());
         long t0 = System.currentTimeMillis();
         List<String> out = null;
         String url = PAGE_URL.get();
@@ -725,7 +730,7 @@ public final class BubbleTranslator {
             if (url != null && Gemini.enabled()) Gemini.offer(url, src);
         }
         for (Spot sp : spots) sp.engine = engine;
-        Trace.log("metin çevirisi geldi: %d ms", System.currentTimeMillis() - t0);
+        Trace.log("text translation arrived: %d ms", System.currentTimeMillis() - t0);
         String use = from;
         if (from != null && !from.isEmpty()) {
             java.util.Map<String, Integer> votes = new java.util.HashMap<>();
@@ -738,7 +743,7 @@ public final class BubbleTranslator {
             }
             if (top != null && !top.startsWith(from) && chains.size() >= 3 && most * 10 >= chains.size() * 6) {
                 guessedFrom = top;
-                Trace.log("  kaynak dil etiketi yanlış görünüyor (%s denmiş, %d/%d zincir %s): %s kabul edildi", from, most, chains.size(), top, top);
+                Trace.log("  source language label looks wrong (said %s, %d/%d chains %s): using %s", from, most, chains.size(), top, top);
             }
             String g = guessedFrom;
             if (g != null && !g.startsWith(from)) use = g;
@@ -751,8 +756,8 @@ public final class BubbleTranslator {
             if (shared) d = d.substring(1);
             boolean off = from != null && !from.isEmpty() && d != null && !d.isEmpty() && !d.toLowerCase(Locale.ROOT).startsWith(from) && !d.toLowerCase(Locale.ROOT).startsWith(use);
             boolean wrong = off && !shared;
-            Trace.log("  zincir %d (%d parça, algılanan dil=%s%s): %s => %s%s", k + 1, c.size(), d == null || d.isEmpty() ? "?" : d, shared ? ", toplu" : "",
-                    Trace.q(src.get(k)), Trace.q(v), wrong ? "  ATILDI: dil kaynak dille (" + from + ") uyuşmuyor" : off ? "  (toplu tespit, atılmadı)" : "");
+            Trace.log("  chain %d (%d parts, detected language=%s%s): %s => %s%s", k + 1, c.size(), d == null || d.isEmpty() ? "?" : d, shared ? ", batch" : "",
+                    Trace.q(src.get(k)), Trace.q(v), wrong ? "  DROPPED: language does not match source (" + from + ")" : off ? "  (batch detection, kept)" : "");
             if (wrong) v = "";
             if (c.size() == 1) {
                 c.get(0).text = v;
@@ -777,7 +782,7 @@ public final class BubbleTranslator {
     }
 
     private static List<String> translateAll(List<String> texts, String lang, String from, List<String> detected, NameGuard guard) throws IOException {
-        Trace.log("  çevirmen: Google");
+        Trace.log("  translator: Google");
         if (guard == null || guard.isEmpty()) return googleAll(texts, lang, detected);
         List<NameGuard.Masked> masked = new ArrayList<>();
         List<String> send = new ArrayList<>();
@@ -796,11 +801,11 @@ public final class BubbleTranslator {
                 continue;
             }
             String v = m.unmask(out.get(k), lang);
-            Trace.log("  isim koruması: %s => %s", Trace.q(out.get(k)), Trace.q(v));
+            Trace.log("  name guard: %s => %s", Trace.q(out.get(k)), Trace.q(v));
             out.set(k, v);
         }
         if (!lost.isEmpty()) {
-            Trace.log("  isim koruması: %d satırda yer tutucu kayboldu, korumasız yeniden çevriliyor", lost.size());
+            Trace.log("  name guard: placeholder lost on %d lines, retranslating without guard", lost.size());
             List<String> again = new ArrayList<>();
             for (int k : lost) again.add(texts.get(k));
             List<String> got = googleAll(again, lang, new ArrayList<>());
@@ -814,11 +819,11 @@ public final class BubbleTranslator {
         if (m == null || !m.any()) return google(text, lang);
         String got = google(m.text, lang);
         if (!m.kept(got)) {
-            Trace.log("isim koruması: yer tutucu kayboldu, korumasız yeniden çevriliyor");
+            Trace.log("name guard: placeholder lost, retranslating without guard");
             return google(text, lang);
         }
         String v = m.unmask(got, lang);
-        Trace.log("isim koruması: %s => %s", Trace.q(got), Trace.q(v));
+        Trace.log("name guard: %s => %s", Trace.q(got), Trace.q(v));
         return v;
     }
 
@@ -916,16 +921,16 @@ public final class BubbleTranslator {
             if (shouting(s.source)) v = upper(v, s.source, lang);
             s.text = v;
             if (v.isEmpty()) {
-                Trace.log("son eleme: çeviri boş, atıldı %s %s", Trace.r(s.box), Trace.q(s.source));
+                Trace.log("final filter: empty translation, dropped %s %s", Trace.r(s.box), Trace.q(s.source));
                 continue;
             }
             if (same(s.source, v)) {
                 s.keep = true;
-                Trace.log("son eleme: çeviri kaynakla aynı, orijinal bırakılacak (keep) %s", Trace.q(v));
+                Trace.log("final filter: translation same as source, original kept (keep) %s", Trace.q(v));
             }
             kept.add(s);
         }
-        Trace.log("son eleme: %d -> %d", spots.size(), kept.size());
+        Trace.log("final filter: %d -> %d", spots.size(), kept.size());
         return kept;
     }
 
@@ -965,16 +970,16 @@ public final class BubbleTranslator {
                 r = Tasks.await(recognizer(from).process(InputImage.fromBitmap(big, 0)), 30, TimeUnit.SECONDS);
             } catch (java.util.concurrent.ExecutionException e) {
                 Throwable c = e.getCause();
-                Trace.log("ML Kit dilim y=%d-%d HATA: %s", top, bottom, Trace.err(c));
+                Trace.log("ML Kit slice y=%d-%d ERROR: %s", top, bottom, Trace.err(c));
                 if (c instanceof MlKitException && ((MlKitException) c).getErrorCode() == MlKitException.UNAVAILABLE) throw new Failure(NOT_READY, "model");
                 throw new IOException(c);
             } catch (Exception e) {
-                Trace.log("ML Kit dilim y=%d-%d HATA: %s", top, bottom, Trace.err(e));
+                Trace.log("ML Kit slice y=%d-%d ERROR: %s", top, bottom, Trace.err(e));
                 throw new IOException(e);
             } finally {
                 big.recycle();
             }
-            Trace.log("ML Kit (%s) dilim y=%d-%d, %dx%d px (x%.2f): %d blok, %d ms", script(from).isEmpty() ? "latin" : script(from), top, bottom, bw, bh, up, r.getTextBlocks().size(), System.currentTimeMillis() - t0);
+            Trace.log("ML Kit (%s) slice y=%d-%d, %dx%d px (x%.2f): %d blocks, %d ms", script(from).isEmpty() ? "latin" : script(from), top, bottom, bw, bh, up, r.getTextBlocks().size(), System.currentTimeMillis() - t0);
             int lo = top == 0 ? 0 : top + overlap / 2;
             int hi = bottom >= t.height ? t.height : bottom - overlap / 2;
             for (Text.TextBlock b : r.getTextBlocks()) for (Piece pc : pieces(b)) {
@@ -985,7 +990,7 @@ public final class BubbleTranslator {
                 String text = pc.text;
                 boolean asian = CJK.matcher(text).find();
                 if (letters(text) < (asian ? 1 : 2)) {
-                    Trace.log("  OCR parça atlandı (harf az): %s", Trace.q(text));
+                    Trace.log("  OCR part skipped (few letters): %s", Trace.q(text));
                     continue;
                 }
                 float angle = 0f;
@@ -1028,7 +1033,7 @@ public final class BubbleTranslator {
                 }
             }
             if (!ruby) continue;
-            Trace.log("  OCR furigana atlandı: %s", Trace.q(ti));
+            Trace.log("  OCR furigana skipped: %s", Trace.q(ti));
             drop(i, boxes, texts, pieceBoxes, pieceTexts, sizes, turned, rows);
         }
         List<Float> vertical = new ArrayList<>();
@@ -1037,7 +1042,7 @@ public final class BubbleTranslator {
         float body = vertical.size() < 3 ? 0f : vertical.get(vertical.size() / 2);
         for (int i = boxes.size() - 1; i >= 0 && body > 0; i--) {
             if (!turned.get(i) || !rubyLike(texts.get(i), sizes.get(i), body)) continue;
-            Trace.log("  OCR furigana atlandı (ince sütun): %s", Trace.q(texts.get(i)));
+            Trace.log("  OCR furigana skipped (thin column): %s", Trace.q(texts.get(i)));
             drop(i, boxes, texts, pieceBoxes, pieceTexts, sizes, turned, rows);
         }
         boolean rightToLeft = from != null && (from.startsWith("ar") || from.startsWith("he") || from.startsWith("fa") || from.startsWith("ur"));
@@ -1066,7 +1071,7 @@ public final class BubbleTranslator {
                                 || Math.abs(a.left - b.left) <= tol || Math.abs(a.right - b.right) <= tol;
                         int gapX = Math.max(a.left, b.left) - Math.min(a.right, b.right);
                         if (!lined && !(row && gapX <= most * 0.8f)) {
-                            if (apart.add(texts.get(i) + "|" + texts.get(j))) Trace.log("  OCR birleştirme yok (hizası farklı, ayrı konuşma): %s | %s", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
+                            if (apart.add(texts.get(i) + "|" + texts.get(j))) Trace.log("  OCR not joined (different alignment, separate speech): %s | %s", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
                             continue;
                         }
                     }
@@ -1076,7 +1081,7 @@ public final class BubbleTranslator {
                     String nj = flat(texts.get(j));
                     int dup = ni.length() >= 12 && nj.contains(ni) ? 2 : nj.length() >= 12 && ni.contains(nj) ? 1 : 0;
                     String joined = dup == 1 ? texts.get(i) : dup == 2 ? texts.get(j) : aFirst ? texts.get(i) + " " + texts.get(j) : texts.get(j) + " " + texts.get(i);
-                    Trace.log("  OCR birleştirme%s: %s + %s", dup > 0 ? " (tekrar okunan satır, uzunu kaldı)" : "", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
+                    Trace.log("  OCR join%s: %s + %s", dup > 0 ? " (line read twice, kept the longer)" : "", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
                     a.union(b);
                     texts.set(i, joined);
                     List<Rect> pb;
@@ -1445,21 +1450,45 @@ public final class BubbleTranslator {
             List<String> d = new ArrayList<>();
             List<String> got = part.size() > 1 ? googleJoined(part, lang, d) : null;
             if (got == null) {
-                if (part.size() > 1) Trace.log("  Google toplu istek satır sayısı tutmadı, tek tek gönderiliyor (%d)", part.size());
+                if (part.size() > 1) Trace.log("  Google batch line count mismatch, sending one by one (%d)", part.size());
                 d.clear();
                 got = googleEach(part, lang, d);
-            } else Trace.log("  Google toplu istek: %d satır", part.size());
+            } else Trace.log("  Google batch: %d lines", part.size());
             out.addAll(got);
             detected.addAll(d);
         }
         if ("tr".equals(lang)) for (int k = 0; k < out.size() && k < texts.size(); k++) {
             String fix = phrased(texts.get(k), out.get(k));
             if (!fix.equals(out.get(k))) {
-                Trace.log("  ünlem sözlüğü: %s => %s", Trace.q(out.get(k)), Trace.q(fix));
+                Trace.log("  interjection dictionary: %s => %s", Trace.q(out.get(k)), Trace.q(fix));
                 out.set(k, fix);
             }
         }
         return out;
+    }
+
+    private static final java.util.regex.Pattern AGABEY = java.util.regex.Pattern.compile(
+            "(?<![\\p{L}])(ağabey)(ciğim|cim|imden|imin|imle|imi|ime|im|ler\\p{L}*|den|de|le|e)?(?![\\p{L}])",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+
+    public static String abi(String s) {
+        if (s == null || s.isEmpty()) return s;
+        java.util.regex.Matcher m = AGABEY.matcher(s);
+        if (!m.find()) return s;
+        java.util.Locale tr = new java.util.Locale("tr");
+        StringBuffer b = new StringBuffer();
+        do {
+            String word = m.group();
+            String end = m.group(2) == null ? "" : m.group(2).toLowerCase(tr);
+            String tail = end.equals("e") ? "ye" : end.equals("le") ? "yle" : end.equals("de") ? "de" : end.equals("den") ? "den"
+                    : end.startsWith("i") ? end.substring(1) : end;
+            String out = "abi" + tail;
+            if (word.equals(word.toUpperCase(tr))) out = out.toUpperCase(tr);
+            else if (Character.isUpperCase(word.charAt(0))) out = "A" + out.substring(1);
+            m.appendReplacement(b, java.util.regex.Matcher.quoteReplacement(out));
+        } while (m.find());
+        m.appendTail(b);
+        return b.toString();
     }
 
     private static final java.util.regex.Pattern CLAUSE = java.util.regex.Pattern.compile("[.!?…]*[^.!?…]+[.!?…]*");
@@ -1589,7 +1618,7 @@ public final class BubbleTranslator {
             if (region.text == null) region.text = new Rect(bb);
             else region.text.union(bb);
         }
-        if (region.text != null) Trace.log("yazı kutusu: %s", Trace.r(region.text));
+        if (region.text != null) Trace.log("text box: %s", Trace.r(region.text));
         for (Text.TextBlock block : chosen) {
             for (Text.Line line : block.getLines()) {
                 String s = line.getText().trim();
