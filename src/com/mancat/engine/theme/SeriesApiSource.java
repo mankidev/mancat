@@ -37,16 +37,6 @@ public class SeriesApiSource extends BaseSource {
     }
 
     @Override
-    public MangaPage featured() throws IOException {
-        return list("sort=popular&period=weekly", 1);
-    }
-
-    @Override
-    public MangaPage latest(int page) throws IOException {
-        return list("sort=updated", page);
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         return list("query=" + Http.urlEncode(query), page);
     }

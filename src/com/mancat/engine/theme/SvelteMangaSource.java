@@ -64,34 +64,6 @@ public class SvelteMangaSource extends BaseSource {
     }
 
     @Override
-    public MangaPage latest(int page) throws IOException {
-        Svelte s = Svelte.of(fetchString(info.baseUrl + "/__data.json?page=" + page));
-        Json feed = s.objectOf(s.object(0), "lastEpisodes");
-
-        List<Manga> out = new ArrayList<Manga>();
-        for (Json ref : s.arrayOf(feed, "data")) {
-            Json entry = s.item(ref);
-            String title = s.string(entry, "name");
-            String slug = s.string(entry, "slug");
-            if (title.isEmpty() || slug.isEmpty()) continue;
-
-            Manga m = newManga();
-            m.title = title;
-            m.url = "/manga/" + slug;
-            m.thumbnailUrl = imageUrl(s.string(entry, "image"));
-
-            List<Json> episodes = s.arrayOf(entry, "series_episodes");
-            if (!episodes.isEmpty()) {
-                Json newest = s.item(episodes.get(0));
-                m.latestChapter = s.integer(newest, "order", 0) + ". Bölüm";
-                m.updatedAt = s.date(newest, "createdDate");
-            }
-            out.add(m);
-        }
-        return new MangaPage(out, s.integer(feed, "currentPage", 1) < s.integer(feed, "totalPage", 1));
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         return listing(listUrl(page, query, query.isEmpty() ? "new" : ""));
     }
@@ -197,27 +169,6 @@ public class SvelteMangaSource extends BaseSource {
             out.add(c);
         }
         return out;
-    }
-
-    @Override
-    public List<com.mancat.engine.comments.Comments.Comment> comments(Chapter chapter) throws IOException {
-        Svelte s = Svelte.of(fetchString(dataUrl(chapter.url)));
-        List<com.mancat.engine.comments.Comments.Comment> out = new ArrayList<com.mancat.engine.comments.Comments.Comment>();
-        Json data = s.objectOf(s.object(0), "commentsData");
-        for (Json ref : s.arrayOf(data, "comments")) addComment(s, s.item(ref), 0, out);
-        return out;
-    }
-
-    private static void addComment(Svelte s, Json node, int depth, List<com.mancat.engine.comments.Comments.Comment> out) {
-        if (s.flag(node, "isSpoiler")) return;
-        com.mancat.engine.comments.Comments.Comment c = new com.mancat.engine.comments.Comments.Comment();
-        c.author = s.string(s.objectOf(node, "user"), "name");
-        long at = s.date(node, "createdAt");
-        c.date = at > 0 ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(new java.util.Date(at)) : "";
-        c.text = s.string(node, "content").trim();
-        c.depth = depth;
-        if (!c.text.isEmpty()) out.add(c);
-        for (Json ref : s.arrayOf(node, "replies")) addComment(s, s.item(ref), depth + 1, out);
     }
 
     @Override

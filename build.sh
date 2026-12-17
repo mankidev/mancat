@@ -69,10 +69,27 @@ for d in "$ROOT"/libs/res/*/; do
   LIBRES+=(-R "$OUT/libres-$name.zip")
 done
 
+DEV=false
+[ "${MANCAT_DEV:-0}" = 1 ] && DEV=true
+MANIFEST="$ROOT/AndroidManifest.xml"
+if [ "$DEV" = false ]; then
+  MANIFEST="$OUT/AndroidManifest.xml"
+  python3 - "$ROOT/AndroidManifest.xml" "$MANIFEST" <<'PY'
+import re, sys
+src, dst = sys.argv[1:3]
+text = open(src, encoding="utf-8").read()
+text, n = re.subn(r'\n *<provider\s+android:name="com\.mancat\.app\.Probe".*?/>\n', "\n", text, flags=re.S)
+if n != 1:
+    sys.exit("Probe provider not found in manifest")
+open(dst, "w", encoding="utf-8").write(text)
+PY
+fi
+echo "   developer mode: $DEV"
+
 echo ">> aapt2 link"
 aapt2 link -o "$OUT/base.apk" \
   -I "$ANDROID_JAR" \
-  --manifest "$ROOT/AndroidManifest.xml" \
+  --manifest "$MANIFEST" \
   -A "$ROOT/assets" \
   "${LIBRES[@]}" \
   -R "$OUT/res.zip" \
@@ -125,6 +142,8 @@ with open(out, "w") as f:
     f.write("\n    private Keys() {\n    }\n}\n")
 PY
 rm -rf "$OUT/gen/com/mancat/source"
+mkdir -p "$OUT/gen/com/mancat/app"
+printf 'package com.mancat.app;\n\npublic final class Flavor {\n    public static final boolean DEV = %s;\n\n    private Flavor() {\n    }\n}\n' "$DEV" > "$OUT/gen/com/mancat/app/Flavor.java"
 
 echo ">> javac"
 command find "$ROOT/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"

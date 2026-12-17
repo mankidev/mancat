@@ -61,22 +61,6 @@ public final class Prefs {
         sp.edit().putString("geminiKey", key == null ? "" : key.trim()).apply();
     }
 
-    public int downloadHeight() {
-        return sp.getInt("dlHeight", 1080);
-    }
-
-    public void setDownloadHeight(int h) {
-        sp.edit().putInt("dlHeight", h).apply();
-    }
-
-    public String downloadLang() {
-        return sp.getString("dlLang", L.code());
-    }
-
-    public void setDownloadLang(String lang) {
-        sp.edit().putString("dlLang", lang).apply();
-    }
-
     public synchronized java.util.Map<Integer, Integer> endShown() {
         java.util.Map<Integer, Integer> out = new java.util.LinkedHashMap<>();
         for (String part : sp.getString("endShown", "").split(",")) {
@@ -105,20 +89,20 @@ public final class Prefs {
         sp.edit().putString("endShown", b.toString()).apply();
     }
 
+    public synchronized String heroPick() {
+        return sp.getString("heroPick", "");
+    }
+
+    public synchronized void setHeroPick(String v) {
+        sp.edit().putString("heroPick", v).apply();
+    }
+
     public String uiLang() {
         return sp.getString("uiLang", "auto");
     }
 
     public void setUiLang(String mode) {
         sp.edit().putString("uiLang", mode).apply();
-    }
-
-    public boolean ost() {
-        return sp.getBoolean("ost", true);
-    }
-
-    public void setOst(boolean on) {
-        sp.edit().putBoolean("ost", on).apply();
     }
 
     public boolean history() {
@@ -130,13 +114,25 @@ public final class Prefs {
     }
 
     public boolean dev() {
-        return sp.getBoolean("dev", false);
+        return Flavor.DEV && sp.getBoolean("dev", false);
     }
 
     public void setDev(boolean on) {
         sp.edit().putBoolean("dev", on).apply();
-        com.mancat.reader.Trace.on = on;
-        if (!on) com.mancat.reader.Trace.clear();
+        com.mancat.reader.Trace.on = on && logRec();
+        if (!com.mancat.reader.Trace.on) com.mancat.reader.Trace.clear();
+        if (!on) com.mancat.app.AppLog.clear();
+    }
+
+    public boolean logRec() {
+        return sp.getBoolean("logRec", false);
+    }
+
+    public void setLogRec(boolean on) {
+        sp.edit().putBoolean("logRec", on).apply();
+        com.mancat.reader.Trace.on = on && dev();
+        if (!com.mancat.reader.Trace.on) com.mancat.reader.Trace.clear();
+        if (!on) com.mancat.app.AppLog.clear();
     }
 
 
@@ -188,6 +184,16 @@ public final class Prefs {
         sp.edit().putStringSet("read:" + id, keys).apply();
     }
 
+    public List<String> tasteList(boolean added) {
+        List<String> out = new ArrayList<>();
+        for (String x : sp.getString(added ? "tasteAdd" : "tasteDrop", "").split("\n")) if (!x.isEmpty()) out.add(x);
+        return out;
+    }
+
+    public void setTasteList(boolean added, List<String> list) {
+        sp.edit().putString(added ? "tasteAdd" : "tasteDrop", String.join("\n", list)).apply();
+    }
+
     public List<Integer> interests() {
         List<Integer> out = new ArrayList<>();
         for (String x : sp.getString("interests", "").split(",")) {
@@ -210,18 +216,6 @@ public final class Prefs {
             b.append(x);
         }
         sp.edit().putString("interests", b.toString()).apply();
-    }
-
-    public Map<Integer, Integer> readShows() {
-        Map<Integer, Integer> out = new java.util.HashMap<>();
-        for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-            if (!e.getKey().startsWith("read:") || !(e.getValue() instanceof java.util.Set) || ((java.util.Set<?>) e.getValue()).isEmpty()) continue;
-            try {
-                out.put(Integer.parseInt(e.getKey().substring(5)), ((java.util.Set<?>) e.getValue()).size());
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return out;
     }
 
     public List<Integer> watched() {

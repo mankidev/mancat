@@ -306,7 +306,7 @@ public final class StackActivity extends Activity {
             SeriesActivity.PREVIEW.put(x.id, x);
             SeriesActivity.open(this, x.id);
         });
-        HoldCard.attach(this, cell, img, x);
+        SeriesActivity.warmOn(cell, x.id);
     }
 
     private int statusBar() {

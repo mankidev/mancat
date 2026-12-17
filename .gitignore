@@ -12,3 +12,4 @@ tools/debug.keystore
 local.env
 libs/*
 !libs/nanojson.jar
+.build.log

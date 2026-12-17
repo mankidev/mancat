@@ -56,6 +56,7 @@ final class DoujinTags {
         alias("x-ray", "xray", "x ray");
         alias("swimsuit", "bikini", "school swimsuit");
         alias("monster girl", "monster");
+        alias("muscle", "muscle girl", "muscular", "muscular girl");
         alias("tentacles", "tentacle");
         alias("ahegao", "ahe gao");
         alias("cheating", "infidelity", "affair");
@@ -162,9 +163,44 @@ final class DoujinTags {
         return v;
     }
 
+    static String fixText(String s) {
+        if (s == null || s.indexOf('\u00e2') < 0 && s.indexOf('\u00c3') < 0) return s;
+        try {
+            java.nio.charset.Charset w = java.nio.charset.Charset.forName("windows-1252");
+            String r = new String(s.getBytes(w), java.nio.charset.StandardCharsets.UTF_8);
+            if (r.indexOf('\uFFFD') < 0 && new String(r.getBytes(java.nio.charset.StandardCharsets.UTF_8), w).equals(s)) return r;
+        } catch (Exception ignored) {
+        }
+        return s;
+    }
+
+    static String display(String title) {
+        if (title == null) return null;
+        String t = fixText(title).trim();
+        int bar = t.indexOf(" | ");
+        if (bar > 0) t = t.substring(0, bar);
+        t = t.replaceFirst("^\\([^)]*\\)\\s*", "").replaceFirst("^\\[[^\\]]*\\]\\s*", "");
+        for (int i = 0; i < 8; i++) {
+            String next = TAIL_BRACKET.matcher(t).replaceFirst("").trim();
+            String bare = TAIL_PAREN.matcher(next).replaceFirst("").trim();
+            if (bare.split("\\s+").length >= 2) next = bare;
+            if (next.equals(t)) break;
+            t = next;
+        }
+        return t.length() < 2 ? fixText(title).trim() : t;
+    }
+
+    static boolean sameWork(String a, String b) {
+        if (a.isEmpty() || b.isEmpty()) return false;
+        String s = a.length() <= b.length() ? a : b;
+        String l = a.length() <= b.length() ? b : a;
+        if (s.split(" ").length < 2 || !l.startsWith(s + " ")) return false;
+        return !l.substring(s.length() + 1).trim().matches("(?i)(vol\\.? ?)?\\d+");
+    }
+
     static String core(String title) {
         if (title == null) return "";
-        String t = ANY_BRACKET.matcher(title).replaceAll(" ").replaceAll("(?i)\\b(eng|english)?\\s*ai translated\\b", " ").trim();
+        String t = ANY_BRACKET.matcher(fixText(title).replaceFirst("^\\s*\\([^)]*\\)\\s*", "")).replaceAll(" ").replaceAll("(?i)\\b(eng|english)?\\s*ai translated\\b", " ").trim();
         int bar = t.indexOf(" | ");
         if (bar > 0) t = t.substring(0, bar);
         for (int i = 0; i < 8; i++) {

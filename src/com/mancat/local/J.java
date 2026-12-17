@@ -43,11 +43,6 @@ final class J {
         return v != null ? v.intValue() : def;
     }
 
-    static long l(Object o, String k, long def) {
-        Number v = n(o, k);
-        return v != null ? v.longValue() : def;
-    }
-
     static double d(Object o, String k, double def) {
         Number v = n(o, k);
         return v != null ? v.doubleValue() : def;

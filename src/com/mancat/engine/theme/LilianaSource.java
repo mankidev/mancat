@@ -45,7 +45,6 @@ public class LilianaSource extends BaseSource {
         return listing(info.baseUrl + "/ranking/week/" + page);
     }
 
-    @Override
     public MangaPage latest(int page) throws IOException {
         return listing(info.baseUrl + "/all-manga/" + page);
     }

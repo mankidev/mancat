@@ -58,20 +58,13 @@ public final class Http {
         return new String(get(url), StandardCharsets.UTF_8);
     }
 
-    public static String getText(String url, java.util.Map<String, String> headers) throws IOException {
-        return new String(send(url, null, null, headers), StandardCharsets.UTF_8);
-    }
-
-    public static String post(String url, String json) throws IOException {
-        return new String(send(url, json.getBytes(StandardCharsets.UTF_8), "application/json", null), StandardCharsets.UTF_8);
-    }
-
     private static byte[] send(String url, byte[] body, String type, java.util.Map<String, String> headers) throws IOException {
         long started = android.os.SystemClock.uptimeMillis();
         URL target = new URL(url);
         if (com.mancat.app.Sources.lewdHost(target.getHost())) throw new IOException("blocked in region");
+        java.net.Proxy proxy = com.mancat.app.Split.via(target.getHost());
         long waited = android.os.SystemClock.uptimeMillis() - started;
-        HttpURLConnection c = (HttpURLConnection) target.openConnection();
+        HttpURLConnection c = (HttpURLConnection) (proxy == null ? target.openConnection() : target.openConnection(proxy));
         c.setConnectTimeout(15000);
         c.setReadTimeout(body == null ? 30000 : 300000);
         c.setInstanceFollowRedirects(true);
@@ -91,10 +84,14 @@ public final class Http {
             try {
                 code = c.getResponseCode();
             } catch (IOException e) {
-                com.mancat.app.AppLog.netFail(body == null ? "GET" : "POST", url, android.os.SystemClock.uptimeMillis() - started, null, waited, e);
+                com.mancat.app.AppLog.netFail(body == null ? "GET" : "POST", url, android.os.SystemClock.uptimeMillis() - started, proxy, waited, e);
+                if (proxy == null && com.mancat.app.Split.learn(target.getHost(), e)) {
+                    c.disconnect();
+                    return send(url, body, type, headers);
+                }
                 throw e;
             }
-            com.mancat.app.AppLog.net(c.getRequestMethod(), url, code, android.os.SystemClock.uptimeMillis() - started, null, waited);
+            com.mancat.app.AppLog.net(c.getRequestMethod(), url, code, android.os.SystemClock.uptimeMillis() - started, proxy, waited);
             if (code >= 400) throw new IOException("HTTP " + code);
             try (InputStream in = c.getInputStream()) {
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();

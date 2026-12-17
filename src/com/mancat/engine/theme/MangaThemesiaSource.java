@@ -36,37 +36,8 @@ public class MangaThemesiaSource extends BaseSource {
     }
 
     @Override
-    public MangaPage latest(int page) throws IOException {
-        return listing(listUrl(page, "", "update"));
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         return listing(listUrl(page, query, ""));
-    }
-
-    @Override
-    public MangaPage updates() throws IOException {
-        Element doc = fetchDoc(info.baseUrl + "/");
-        List<Manga> out = new ArrayList<Manga>();
-        Set<String> seen = new LinkedHashSet<String>();
-        for (Element el : doc.select("div.listupd div.bsx")) {
-            Element newest = el.selectFirst("ul.chfiv li a, ul li a");
-            Element a = el.selectFirst("div.tt a[href], a[href]");
-            if (a == null || newest == null) continue;
-            Manga m = newManga();
-            m.url = a.absUrl("href");
-            m.title = a.attr("title").trim();
-            if (m.title.isEmpty()) m.title = a.text();
-            if (m.url.isEmpty() || m.title.isEmpty() || !seen.add(m.url)) continue;
-            m.thumbnailUrl = imageFrom(el.selectFirst("img"));
-
-            m.latestChapter = textOf(newest.selectFirst("span.fivchap, span.eggchap"));
-            m.updatedAt = Dates.parse(textOf(newest.selectFirst("span.fivtime, span.eggtime")),
-                info.cfg("dateFormat", ""), info.cfg("dateLocale", ""));
-            out.add(m);
-        }
-        return out.isEmpty() ? latest(1) : new MangaPage(out, false);
     }
 
     private String listUrl(int page, String title, String order) {

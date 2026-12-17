@@ -11,26 +11,7 @@ public final class Base64Util {
         DECODE['_'] = 63;
     }
 
-    private static final char[] URL_ALPHABET =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray();
-
     private Base64Util() {
-    }
-
-    public static String encodeUrl(byte[] data) {
-        StringBuilder sb = new StringBuilder((data.length + 2) / 3 * 4);
-        int buffer = 0;
-        int bits = 0;
-        for (byte b : data) {
-            buffer = (buffer << 8) | (b & 0xff);
-            bits += 8;
-            while (bits >= 6) {
-                bits -= 6;
-                sb.append(URL_ALPHABET[(buffer >> bits) & 0x3f]);
-            }
-        }
-        if (bits > 0) sb.append(URL_ALPHABET[(buffer << (6 - bits)) & 0x3f]);
-        return sb.toString();
     }
 
     public static byte[] decode(String s) {

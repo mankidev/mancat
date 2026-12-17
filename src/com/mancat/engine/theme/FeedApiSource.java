@@ -62,11 +62,6 @@ public class FeedApiSource extends BaseSource {
     }
 
     @Override
-    public MangaPage latest(int page) throws IOException {
-        return list("order[latestUploadedChapter]=desc", page);
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         return list("title=" + Http.urlEncode(query) + "&order[relevance]=desc", page);
     }
@@ -201,18 +196,35 @@ public class FeedApiSource extends BaseSource {
         String hash = root.path("chapter", "hash").str("");
         if (base.isEmpty() || hash.isEmpty()) throw new IOException("no pages for " + chapter.url);
         List<String> out = new ArrayList<String>();
-        if (com.mancat.app.Data.saving()) {
+        if (com.mancat.app.Data.light()) {
             for (Json f : root.path("chapter", "dataSaver").array()) {
                 String file = f.str("");
                 if (!file.isEmpty()) out.add(base + "/data-saver/" + hash + "/" + file);
             }
             if (!out.isEmpty()) return out;
         }
-        for (Json f : root.path("chapter", "data").array()) {
-            String file = f.str("");
-            if (!file.isEmpty()) out.add(base + "/data/" + hash + "/" + file);
+        List<Json> small = root.path("chapter", "dataSaver").array();
+        List<Json> full = root.path("chapter", "data").array();
+        for (int i = 0; i < full.size(); i++) {
+            String file = full.get(i).str("");
+            if (file.isEmpty()) continue;
+            String url = base + "/data/" + hash + "/" + file;
+            out.add(url);
+            String lite = i < small.size() ? small.get(i).str("") : "";
+            if (!lite.isEmpty()) {
+                if (PREVIEW.size() > 2000) PREVIEW.clear();
+                PREVIEW.put(url, base + "/data-saver/" + hash + "/" + lite);
+            }
         }
         return out;
+    }
+
+    private static final Map<String, String> PREVIEW = new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    @Override
+    public String previewUrl(String pageUrl) {
+        String s = pageUrl == null ? null : PREVIEW.get(pageUrl);
+        return s != null ? s : pageUrl;
     }
 
     @Override

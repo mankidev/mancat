@@ -18,6 +18,9 @@ import java.util.Locale;
 
 public final class AppLog {
 
+    static volatile int front;
+
+
     public interface Watcher {
         void dispatched(String what, long at, long ms);
     }
@@ -106,7 +109,13 @@ public final class AppLog {
 
     public static boolean on() {
         App a = App.get();
-        return a != null && App.prefs() != null && App.prefs().dev();
+        return a != null && App.prefs() != null && App.prefs().dev() && App.prefs().logRec();
+    }
+
+    public static void clear() {
+        synchronized (LINES) {
+            LINES.clear();
+        }
     }
 
     public static void add(String text) {
@@ -116,14 +125,11 @@ public final class AppLog {
         synchronized (TIME) {
             line = TIME.format(new Date()) + " [" + thread + "] " + text;
         }
+        android.util.Log.i("Mancat", line);
         synchronized (LINES) {
             LINES.addLast(line);
             while (LINES.size() > MAX) LINES.removeFirst();
         }
-    }
-
-    public static void net(String method, String url, int code, long ms) {
-        net(method, url, code, ms, null, 0);
     }
 
     public static void net(String method, String url, int code, long ms, java.net.Proxy proxy, long waited) {
@@ -250,11 +256,13 @@ public final class AppLog {
 
             @Override
             public void onActivityResumed(Activity a) {
+                front++;
                 add("screen in front: " + a.getClass().getSimpleName());
             }
 
             @Override
             public void onActivityPaused(Activity a) {
+                front--;
                 add("screen in back: " + a.getClass().getSimpleName());
             }
 

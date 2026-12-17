@@ -137,7 +137,7 @@ final class Community {
         } catch (NumberFormatException e) {
             return out;
         }
-        String key = "murec1:" + id;
+        String key = "murec2:" + id;
         Object hit = store.get(key, TTL);
         JsonArray rows;
         if (hit instanceof JsonArray) rows = (JsonArray) hit;
@@ -145,13 +145,18 @@ final class Community {
             rows = new JsonArray();
             try {
                 Object r = com.grack.nanojson.JsonParser.any().from(new String(Net.raw("https://api.mangaupdates.com/v1/series/" + id, null, null, 2, 2), StandardCharsets.UTF_8));
-                for (Object o : J.a(r, "recommendations")) {
-                    String name = J.s(o, "series_name");
-                    if (name == null || name.isEmpty()) continue;
-                    JsonArray x = new JsonArray();
-                    x.add(name);
-                    x.add(J.i(o, "weight", 1));
-                    rows.add(x);
+                java.util.Set<String> had = new java.util.HashSet<>();
+                for (String field : new String[]{"recommendations", "category_recommendations"}) {
+                    for (Object o : J.a(r, field)) {
+                        String name = J.s(o, "series_name");
+                        if (name == null || name.isEmpty()) continue;
+                        name = name.replaceAll("\\s*\\((Novel|Light Novel)\\)\\s*$", "");
+                        if (!had.add(name.toLowerCase(java.util.Locale.ROOT))) continue;
+                        JsonArray x = new JsonArray();
+                        x.add(name);
+                        x.add("recommendations".equals(field) ? J.i(o, "weight", 1) : 12);
+                        rows.add(x);
+                    }
                 }
                 store.put(key, rows);
             } catch (Exception e) {
@@ -541,7 +546,7 @@ final class Community {
     }
 
     static boolean bangumi(int stackId) {
-        return stackId <= -BGM_BASE && stackId > -DB_BASE;
+        return stackId <= -BGM_BASE && stackId > -BGM_END;
     }
 
     static boolean kitsu(int stackId) {
@@ -659,83 +664,69 @@ final class Community {
         return out;
     }
 
-    static boolean douban(int stackId) {
-        return stackId <= -DB_BASE;
+    private static final int BGM_END = 1_700_000_000;
+
+    static boolean anilist(int stackId) {
+        return stackId <= -BGM_END;
     }
 
-    private static final String DB = "https://book.douban.com";
-    private static final int DB_BASE = 1_700_000_000;
-    private static final Pattern DB_ITEM = Pattern.compile("<h3>\\s*<a href=\"https://www\\.douban\\.com/doulist/(\\d+)/\">([^<]*)</a>\\s*</h3>\\s*<div class=\"meta\">(.*?)</div>", Pattern.DOTALL);
-    private static final Pattern DB_COVER = Pattern.compile("<img src=\"([^\"]+)\"");
-    private static final Pattern DB_COUNT = Pattern.compile("共\\s*(\\d+)\\s*本");
-    private static final Pattern DB_FOLLOW = Pattern.compile("(\\d+)人关注");
-    private static final Pattern DB_OWNER = Pattern.compile("<a href=\"https://www\\.douban\\.com/people/[^\"]+/\">([^<]+)</a>");
-    private static final Pattern DB_INTRO = Pattern.compile("<p class=\"intro\">([^<]*)</p>");
-    private static final Pattern DB_COMIC = Pattern.compile("漫|コミック|マンガ|comic|manga|manhwa|manhua|webtoon", Pattern.CASE_INSENSITIVE);
-    private static final Pattern DB_BOOK = Pattern.compile("<div class=\"title\">\\s*<a href=\"https://book\\.douban\\.com/subject/\\d+/\"[^>]*>\\s*([^<]*?)\\s*</a>");
-    private static final Pattern DB_BRACKETS = Pattern.compile("[（(【〈\\[][^）)】〉\\]]*[）)】〉\\]]|[《》「」『』]");
-    private static final Pattern DB_VOLUME = Pattern.compile("(?:(?:\\s+|\\s*(?:Vol\\.?|第)\\s*)[0-9０-９一二三四五六七八九十]+\\s*[巻卷册冊集話话部]?|\\s*[0-9０-９一二三四五六七八九十]+\\s*[巻卷册冊集話话])(?:\\s*[完全])?\\s*$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern DB_LATIN = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9 !?:'&.,-]{3,}?)\\s+[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}]");
-    private static final Pattern DB_EDITION = Pattern.compile("(完全版|復刻版|复刻版|愛藏版|爱藏版|愛蔵版|新装版|新裝版|典藏版|豪華版|豪华版|珍藏版|文庫版|文库版|台版|港版|日版|漫画版|漫畫版)");
-    private static final Pattern DB_TAIL = Pattern.compile("(?<=[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}])[0-9０-９]{1,3}$");
+    private static final String AL_FAVS = "query($m:Int){Page(page:1,perPage:50){mediaList(mediaId:$m,sort:SCORE_DESC){score(format:POINT_100)"
+            + " user{id name favourites{manga(perPage:25){pageInfo{total} nodes{id isAdult coverImage{medium}}}}}}}}";
+    private static final String AL_USER = "query($u:Int){User(id:$u){favourites{manga(perPage:25){nodes{id}}}}}";
 
-    static List<String> dbVariants(String title) {
-        List<String> out = new ArrayList<>();
-        String cut = DB_TAIL.matcher(title).replaceAll("").trim();
-        if (!cut.isEmpty() && !cut.equals(title)) out.add(cut);
-        return out;
-    }
-
-    static List<String> english(List<String> titles) {
-        try {
-            return Translate.google(titles, "auto", "en");
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static final Pattern DB_UNWANTED = Pattern.compile("(色情|成人|工口|18禁|里番|黄漫|エロ|R18|r18)");
-
-    static JsonArray douban(Store store, String nativeTitle) {
-        if (nativeTitle == null || nativeTitle.trim().isEmpty()) return new JsonArray();
-        String key = "dbstk2:" + adult() + ":" + lang + ":" + nativeTitle;
+    static JsonArray anilist(Store store, int anilist) {
+        if (anilist <= 0) return new JsonArray();
+        String key = "alfavstk1:" + adult() + ":" + anilist;
         Object hit = store.get(key, TTL);
         if (hit instanceof JsonArray) return (JsonArray) hit;
         try {
-            List<String> tries = new ArrayList<>();
-            tries.add(nativeTitle);
-            try {
-                List<String> zh = Translate.google(java.util.Collections.singletonList(nativeTitle), "ja", "zh-CN");
-                if (!zh.isEmpty() && zh.get(0) != null && !tries.contains(zh.get(0))) tries.add(zh.get(0));
-            } catch (IOException | RuntimeException ignored) {
-            }
-            String subject = null;
-            for (String q : tries) {
-                Object found;
-                try {
-                    found = com.grack.nanojson.JsonParser.any().from(new String(Net.raw(DB + "/j/subject_suggest?q=" + java.net.URLEncoder.encode(q, "UTF-8"), null, null, 1, 2), StandardCharsets.UTF_8));
-                } catch (com.grack.nanojson.JsonParserException e) {
-                    continue;
+            com.grack.nanojson.JsonObject page = J.oe(AniList.query(AL_FAVS, J.obj("m", anilist)), "Page");
+            List<Object[]> rows = new ArrayList<>();
+            java.util.Set<Integer> seen = new java.util.HashSet<>();
+            int order = 0;
+            for (Object e : J.a(page, "mediaList")) {
+                com.grack.nanojson.JsonObject user = J.o(e, "user");
+                int uid = J.i(user, "id", 0);
+                if (uid <= 0 || !seen.add(uid)) continue;
+                com.grack.nanojson.JsonObject manga = J.o(J.o(user, "favourites"), "manga");
+                JsonArray nodes = J.a(manga, "nodes");
+                if (nodes.size() < 4) continue;
+                boolean lewd = false;
+                boolean has = false;
+                JsonArray ids = new JsonArray();
+                JsonArray covers = new JsonArray();
+                for (Object n : nodes) {
+                    int mid = J.i(n, "id", 0);
+                    if (mid <= 0) continue;
+                    ids.add(mid);
+                    if (mid == anilist) has = true;
+                    if (J.b(n, "isAdult")) lewd = true;
+                    String img = J.s(J.o(n, "coverImage"), "medium");
+                    if (mid != anilist && img != null && covers.size() < 3) covers.add(img);
                 }
-                if (!(found instanceof JsonArray)) continue;
-                for (Object o : (JsonArray) found) {
-                    String title = J.s(o, "title");
-                    if (!"b".equals(J.s(o, "type")) || title == null) continue;
-                    if (com.mancat.engine.source.TitleMatch.strict(q, dbTitle(title)) >= 0.85) {
-                        subject = J.s(o, "id");
-                        break;
-                    }
-                }
-                if (subject != null) break;
+                if (lewd && !adult()) continue;
+                int total = J.i(J.o(manga, "pageInfo"), "total", ids.size());
+                int stackId = -(BGM_END + uid);
+                store.put("alfavlist1:" + stackId, ids);
+                String name = J.s(user, "name");
+                com.grack.nanojson.JsonObject o = new com.grack.nanojson.JsonObject();
+                o.put("id", stackId);
+                o.put("title", "♥ " + (name == null ? String.valueOf(uid) : name));
+                o.put("by", (name == null ? "" : name + ", ") + "AniList");
+                o.put("user", "");
+                o.put("about", "");
+                o.put("count", total);
+                o.put("saves", 0);
+                o.put("covers", covers);
+                int rank = (has ? 0 : 2) + (total > 100 ? 1 : 0);
+                rows.add(new Object[]{o, rank, order++});
             }
+            rows.sort((x, y) -> {
+                int c = Integer.compare((Integer) x[1], (Integer) y[1]);
+                return c != 0 ? c : Integer.compare((Integer) x[2], (Integer) y[2]);
+            });
             JsonArray out = new JsonArray();
-            if (subject != null) {
-                String base = DB + "/subject/" + subject + "/doulists";
-                String first = new String(Net.raw(base, null, PAGE, 1, 2), StandardCharsets.UTF_8);
-                List<String> urls = new ArrayList<>();
-                if (first.contains("doulists?start=20")) urls.add(base + "?start=20");
-                out = dbFinish(merge(dbItems(first), more(urls, Community::dbItems)));
-            }
+            for (Object[] r : rows) if (out.size() < 15) out.add(r[0]);
             store.put(key, out);
             return out;
         } catch (IOException | RuntimeException e) {
@@ -743,97 +734,24 @@ final class Community {
         }
     }
 
-    private static String dbTitle(String raw) {
-        String t = DB_BRACKETS.matcher(plain(raw).replace('\u3000', ' ')).replaceAll(" ").trim();
-        t = DB_EDITION.matcher(t).replaceAll(" ").trim();
-        t = DB_VOLUME.matcher(t).replaceAll("").trim();
-        Matcher latin = DB_LATIN.matcher(t);
-        if (latin.find()) t = latin.group(1).trim();
-        return t.replaceAll("\\s+", " ").trim();
-    }
-
-    private static JsonArray dbItems(String html) {
-        JsonArray out = new JsonArray();
-        String[] items = html.split("<div class=\"doulist-cover\">");
-        for (int i = 1; i < items.length; i++) {
-            String it = items[i];
-            Matcher m = DB_ITEM.matcher(it);
-            Matcher count = DB_COUNT.matcher(it);
-            if (!m.find() || !count.find()) continue;
-            int n = Integer.parseInt(count.group(1));
-            if (n < 3 || n > 3000) continue;
-            String title = plain(m.group(2));
-            if (!adult() && DB_UNWANTED.matcher(title).find()) continue;
-            Matcher owner = DB_OWNER.matcher(m.group(3));
-            Matcher cover = DB_COVER.matcher(it);
-            Matcher intro = DB_INTRO.matcher(it);
-            String about = intro.find() ? plain(intro.group(1)) : "";
-            intro.reset();
-            if (!DB_COMIC.matcher(title + " " + about).find()) continue;
-            Matcher follow = DB_FOLLOW.matcher(items[i - 1].substring(Math.max(0, items[i - 1].length() - 300)));
-            com.grack.nanojson.JsonObject o = new com.grack.nanojson.JsonObject();
-            o.put("id", -(DB_BASE + Integer.parseInt(m.group(1))));
-            o.put("title", title);
-            String who = owner.find() ? plain(owner.group(1)) : "";
-            o.put("by", who.isEmpty() ? "Douban" : who + ", Douban");
-            o.put("user", "");
-            o.put("about", intro.find() ? plain(intro.group(1)) : "");
-            o.put("count", n);
-            o.put("saves", follow.find() ? Integer.parseInt(follow.group(1)) : 0);
-            JsonArray covers = new JsonArray();
-            if (cover.find()) covers.add(cover.group(1).replace("&amp;", "&"));
-            o.put("covers", covers);
-            out.add(o);
-        }
-        return out;
-    }
-
-    private static JsonArray dbFinish(JsonArray rows) throws IOException {
-        if (rows.isEmpty()) return rows;
-        JsonArray kept = new JsonArray();
-        List<String> names = new ArrayList<>();
-        for (Object r : rows) {
-            if (kept.size() >= 24) break;
-            kept.add(r);
-            names.add(((com.grack.nanojson.JsonObject) r).getString("title", ""));
-        }
-        List<String> en = Translate.google(names, "auto", "en");
-        List<String> shown = "en".equals(lang) ? en : Translate.google(names, "auto", lang);
-        JsonArray out = new JsonArray();
-        for (int i = 0; i < kept.size(); i++) {
-            if (!adult() && UNWANTED.matcher(en.get(i)).find()) continue;
-            com.grack.nanojson.JsonObject o = (com.grack.nanojson.JsonObject) kept.get(i);
-            o.put("title", shown.get(i));
-            out.add(o);
-        }
-        return out;
-    }
-
-    static List<String> doubanTitles(Store store, int stackId) {
-        String key = "dblist1:" + stackId;
-        Object hit = store.get(key, TTL);
-        List<String> out = new ArrayList<>();
-        if (hit instanceof JsonArray) {
-            for (Object o : (JsonArray) hit) out.add(String.valueOf(o));
-            return out;
-        }
-        String base = "https://www.douban.com/doulist/" + (-stackId - DB_BASE) + "/";
-        List<String> urls = new ArrayList<>();
-        for (int start = 0; start < 75; start += 25) urls.add(base + "?start=" + start);
-        JsonArray rows = new JsonArray();
-        for (JsonArray page : more(urls, html -> {
-            JsonArray a = new JsonArray();
-            Matcher b = DB_BOOK.matcher(html);
-            while (b.find()) a.add(b.group(1));
-            return a;
-        })) {
-            for (Object o : page) {
-                String t = dbTitle(String.valueOf(o));
-                if (!t.isEmpty() && !rows.contains(t)) rows.add(t);
+    static List<Integer> anilistIds(Store store, int stackId) {
+        List<Integer> out = new ArrayList<>();
+        Object hit = store.get("alfavlist1:" + stackId, TTL);
+        JsonArray ids = hit instanceof JsonArray ? (JsonArray) hit : null;
+        if (ids == null) {
+            try {
+                com.grack.nanojson.JsonObject user = J.oe(AniList.query(AL_USER, J.obj("u", -stackId - BGM_END)), "User");
+                ids = new JsonArray();
+                for (Object n : J.a(J.o(J.o(user, "favourites"), "manga"), "nodes")) {
+                    int mid = J.i(n, "id", 0);
+                    if (mid > 0) ids.add(mid);
+                }
+                if (!ids.isEmpty()) store.put("alfavlist1:" + stackId, ids);
+            } catch (IOException | RuntimeException e) {
+                return out;
             }
         }
-        if (!rows.isEmpty()) store.put(key, rows);
-        for (Object o : rows) out.add(String.valueOf(o));
+        for (Object o : ids) if (o instanceof Number) out.add(((Number) o).intValue());
         return out;
     }
 
@@ -903,18 +821,27 @@ final class Community {
     private static JsonArray bgmFinish(JsonArray rows) throws IOException {
         JsonArray kept = new JsonArray();
         List<String> names = new ArrayList<>();
-        int tried = 0;
+        List<com.grack.nanojson.JsonObject> asked = new ArrayList<>();
+        List<java.util.concurrent.Future<Object>> jobs = new ArrayList<>();
         for (Object r : rows) {
-            if (kept.size() >= 12 || tried++ >= 8) break;
+            if (asked.size() >= 8) break;
             com.grack.nanojson.JsonObject o = (com.grack.nanojson.JsonObject) r;
+            String url = BGM_API + "/indices/" + (-o.getInt("id", 0) - BGM_BASE) + "/subjects?type=1&limit=3";
+            asked.add(o);
+            jobs.add(PAGES.submit(Net.carry(() -> Net.json(url, null, 2))));
+        }
+        long until = System.currentTimeMillis() + 3000;
+        for (int i = 0; i < asked.size(); i++) {
+            com.grack.nanojson.JsonObject o = asked.get(i);
             JsonArray covers = new JsonArray();
             try {
-                Object got = Net.json(BGM_API + "/indices/" + (-o.getInt("id", 0) - BGM_BASE) + "/subjects?type=1&limit=3", null, 2);
+                Object got = jobs.get(i).get(Math.max(1, until - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
                 for (Object s : J.a(got, "data")) {
                     String img = J.s(J.o(s, "images"), "common");
                     if (img != null && !img.isEmpty()) covers.add(img);
                 }
-            } catch (IOException e) {
+            } catch (Exception e) {
+                jobs.get(i).cancel(true);
                 continue;
             }
             if (covers.isEmpty()) continue;

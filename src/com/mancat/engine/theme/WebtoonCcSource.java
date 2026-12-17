@@ -37,7 +37,6 @@ public class WebtoonCcSource extends BaseSource {
         return listing(info.baseUrl + "/webtoons" + (page > 1 ? "/" + page : "") + "?orderby=trending");
     }
 
-    @Override
     public MangaPage latest(int page) throws IOException {
         return listing(info.baseUrl + "/webtoons" + (page > 1 ? "/" + page : ""));
     }

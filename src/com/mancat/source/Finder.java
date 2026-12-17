@@ -32,7 +32,8 @@ public final class Finder {
     private static final long MATCH_TTL = 3L * 86400 * 1000;
     private static final long KEEP_TTL = 30L * 86400 * 1000;
     private static final long CHAPTER_TTL = 20L * 60 * 1000;
-    private static final ExecutorService POOL = new java.util.concurrent.ThreadPoolExecutor(6, 6, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+    private static final int BASE = 10;
+    private static final java.util.concurrent.ThreadPoolExecutor POOL = new java.util.concurrent.ThreadPoolExecutor(BASE, BASE, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.PriorityBlockingQueue<>(), r -> {
         Thread t = new Thread(r, "finder");
         t.setDaemon(true);
@@ -46,20 +47,34 @@ public final class Finder {
     });
     private static final java.util.concurrent.atomic.AtomicLong RANK = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong ORDER = new java.util.concurrent.atomic.AtomicLong();
+    private static final ThreadLocal<Long> SLOT = new ThreadLocal<>();
 
     private static final class Task implements Runnable, Comparable<Task> {
         final long rank;
-        final long order = ORDER.incrementAndGet();
+        final long order;
         final Runnable r;
+        final Job owner;
 
-        Task(long rank, Runnable r) {
+        Task(Job owner, long rank, Runnable r) {
+            this.owner = owner;
             this.rank = rank;
+            Long own = SLOT.get();
+            this.order = own != null ? own : ORDER.incrementAndGet();
             this.r = r;
         }
 
         @Override
         public void run() {
-            r.run();
+            SLOT.set(order);
+            waitQuiet();
+            RUNNING.put(Thread.currentThread(), owner);
+            try {
+                r.run();
+            } finally {
+                SLOT.remove();
+                RUNNING.remove(Thread.currentThread());
+                fit();
+            }
         }
 
         @Override
@@ -68,6 +83,39 @@ public final class Finder {
             return Long.compare(order, o.order);
         }
     }
+    private static final Map<Thread, Job> RUNNING = new ConcurrentHashMap<>();
+    private static volatile long quietUntil;
+
+    public static void quiet(long ms) {
+        quietUntil = ms <= 0 ? 0 : System.currentTimeMillis() + ms;
+    }
+
+    private static void waitQuiet() {
+        while (true) {
+            long q = quietUntil - System.currentTimeMillis();
+            if (q <= 0) return;
+            try {
+                Thread.sleep(Math.min(q, 100));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static synchronized void fit() {
+        int stale = 0;
+        for (Job j : RUNNING.values()) if (j.idle()) stale++;
+        int want = BASE + Math.min(stale, BASE);
+        if (want > POOL.getMaximumPoolSize()) {
+            POOL.setMaximumPoolSize(want);
+            POOL.setCorePoolSize(want);
+        } else if (want < POOL.getCorePoolSize()) {
+            POOL.setCorePoolSize(want);
+            POOL.setMaximumPoolSize(want);
+        }
+    }
+
     private static final Map<Integer, Job> JOBS = new ConcurrentHashMap<>();
     private static final Map<String, Object[]> CHAPTERS = new ConcurrentHashMap<>();
     private static SharedPreferences sp;
@@ -129,22 +177,6 @@ public final class Finder {
     private static volatile long netAt;
     private static final int FIRST_PREFERRED = 12;
     private static final int FIRST_OTHER = 8;
-
-    public static Map<Integer, Object[]> seen() {
-        Map<Integer, Object[]> out = new java.util.HashMap<>();
-        if (sp == null) return out;
-        for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-            if (!e.getKey().startsWith("m:") || !(e.getValue() instanceof String)) continue;
-            try {
-                JsonObject o = com.grack.nanojson.JsonParser.object().from((String) e.getValue());
-                JsonArray list = o.getArray("list");
-                String title = list != null && !list.isEmpty() ? list.getObject(0).getString("t", "") : "";
-                out.put(Integer.parseInt(e.getKey().substring(2)), new Object[]{o.getLong("at", 0), title});
-            } catch (Exception ignored) {
-            }
-        }
-        return out;
-    }
 
     public static void init(Context c) {
         sp = c.getSharedPreferences("finder", Context.MODE_PRIVATE);
@@ -345,6 +377,99 @@ public final class Finder {
     private static java.io.File shelved(String key) {
         if (shelf == null) return null;
         return new java.io.File(shelf, Integer.toHexString(key.hashCode()) + "-" + Integer.toHexString(key.length() * 31 + key.charAt(key.length() / 2)) + ".json");
+    }
+
+    private static final Map<String, java.util.Set<String>> LOCKS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> PROBING = ConcurrentHashMap.newKeySet();
+    private static final long LOCK_TTL = 86400L * 1000;
+    private static final ExecutorService LOCK_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "finder-lock");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
+    private static java.util.Set<String> lockState(String key) {
+        java.util.Set<String> got = LOCKS.get(key);
+        if (got != null) return got;
+        java.io.File f = shelved("lock|" + key);
+        if (f == null || !f.exists() || System.currentTimeMillis() - f.lastModified() > LOCK_TTL) return null;
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            String[] lines = text.split("\n");
+            if (lines.length == 0 || !key.equals(lines[0])) return null;
+            got = ConcurrentHashMap.newKeySet();
+            for (int i = 1; i < lines.length; i++) if (!lines[i].isEmpty()) got.add(lines[i]);
+        } catch (Exception e) {
+            return null;
+        }
+        LOCKS.put(key, got);
+        return got;
+    }
+
+    public static void lockedChapter(Option o) {
+        if (o == null || o.manga == null || o.chapter == null) return;
+        LOCKS.computeIfAbsent(o.source + "|" + o.manga.url, k -> ConcurrentHashMap.newKeySet()).add(o.chapter.url);
+    }
+
+    private static Boolean probeOne(MangaSource src, Manga m, Chapter c) {
+        try {
+            src.pages(m, c);
+            return false;
+        } catch (com.mancat.engine.source.SourceException e) {
+            return e.reason == com.mancat.engine.source.SourceException.Reason.LOGIN_REQUIRED ? Boolean.TRUE : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int probeLocks(String id, Manga m, List<Chapter> list) {
+        String key = id + "|" + m.url;
+        if (lockState(key) != null) return -1;
+        SourceInfo info = Sources.info(id);
+        MangaSource src = Sources.get(id);
+        if (info == null || src == null || list.isEmpty() || !preferred().equals(info.lang)) return -1;
+        if (!PROBING.add(key)) return -1;
+        try {
+            List<Chapter> sorted = new ArrayList<>();
+            for (Chapter c : list) if (Chapter.numberOf(c) >= 0 && c.url != null && !c.url.isEmpty()) sorted.add(c);
+            if (sorted.isEmpty()) return -1;
+            sorted.sort((a, b) -> Float.compare(Chapter.numberOf(a), Chapter.numberOf(b)));
+            int n = sorted.size();
+            Boolean first = probeOne(src, m, sorted.get(0));
+            if (first == null) return -1;
+            Boolean last = n == 1 ? first : probeOne(src, m, sorted.get(n - 1));
+            if (last == null) return -1;
+            int lo = 0;
+            int hi = n - 1;
+            if (first.booleanValue() != last.booleanValue()) {
+                while (hi - lo > 1) {
+                    int mid = (lo + hi) >>> 1;
+                    Boolean at = probeOne(src, m, sorted.get(mid));
+                    if (at == null) return -1;
+                    if (at.booleanValue() == first.booleanValue()) lo = mid;
+                    else hi = mid;
+                }
+            }
+            java.util.Set<String> locked = ConcurrentHashMap.newKeySet();
+            for (int i = 0; i < n; i++) {
+                boolean state = first.booleanValue() == last.booleanValue() ? first : i <= lo ? first : last;
+                if (state) locked.add(sorted.get(i).url);
+            }
+            java.util.Set<String> seen = LOCKS.get(key);
+            if (seen != null) locked.addAll(seen);
+            LOCKS.put(key, locked);
+            java.io.File f = shelved("lock|" + key);
+            if (f != null) {
+                try {
+                    java.nio.file.Files.write(f.toPath(), (key + "\n" + String.join("\n", locked)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignored) {
+                }
+            }
+            return locked.size();
+        } finally {
+            PROBING.remove(key);
+        }
     }
 
     private static final Map<String, java.util.concurrent.FutureTask<List<Chapter>>> FLIGHT = new java.util.concurrent.ConcurrentHashMap<>();
@@ -570,6 +695,7 @@ public final class Finder {
             j.listen(l);
         }
         for (Job o : JOBS.values()) if (o != j) o.park();
+        fit();
     }
 
     public static volatile java.util.function.Consumer<String> TRACE;
@@ -698,9 +824,10 @@ public final class Finder {
         private final List<Runnable> parkedWork = new ArrayList<>();
         volatile List<String> elsewhere;
         final Map<String, Integer> blank = new ConcurrentHashMap<>();
+        final Map<String, Manga> droppedOnly = new ConcurrentHashMap<>();
 
         private void work(Runnable r) {
-            POOL.execute(new Task(rank, () -> {
+            POOL.execute(new Task(this, rank, () -> {
                 synchronized (this) {
                     if (parked) {
                         parkedWork.add(r);
@@ -741,6 +868,7 @@ public final class Finder {
             if (parked || done || retired || !listeners.isEmpty()) return;
             parked = true;
             trace("finder (" + show.id + "): paused, another series opened, searched " + searched + "/" + total);
+            savePartial();
         }
 
         synchronized void listen(Listener l) {
@@ -748,7 +876,7 @@ public final class Finder {
             if (parked) {
                 parked = false;
                 trace("finder (" + show.id + "): resumed, " + parkedWork.size() + " waiting steps");
-                for (Runnable r : parkedWork) POOL.execute(new Task(rank, r));
+                for (Runnable r : parkedWork) POOL.execute(new Task(this, rank, r));
                 parkedWork.clear();
                 if (settleLater) {
                     settleLater = false;
@@ -780,6 +908,7 @@ public final class Finder {
                 if (done || lists.isEmpty()) return;
                 done = true;
             }
+            savePartial();
             publish(true);
         }
 
@@ -994,7 +1123,9 @@ public final class Finder {
             }
             if ("tr".equals(s.lang)) for (String t : show.trNames) if (out.size() < 2 && !out.contains(t)) out.add(t);
             int latin = 0;
-            for (String t : show.names) {
+            List<String> order = new ArrayList<>(show.names);
+            if (show.romanized() && show.romaji != null && order.remove(show.romaji)) order.add(show.romaji);
+            for (String t : order) {
                 if (latin >= 3) break;
                 if (t == null || t.isEmpty() || out.contains(t)) continue;
                 if (!t.matches(".*[A-Za-z].*")) continue;
@@ -1115,7 +1246,7 @@ public final class Finder {
                         }
                     }
                     java.util.Set<String> mine = asked.computeIfAbsent(s.id, k -> ConcurrentHashMap.newKeySet());
-                    if (mine.contains(q)) {
+                    if (mine.contains(q) && !(qi + 1 >= qs.size() && droppedOnly.containsKey(s.id))) {
                         if (qi + 1 < qs.size()) {
                             List<String> nq = qs;
                             java.util.Set<String> nl = looked;
@@ -1162,7 +1293,11 @@ public final class Finder {
                     double top = 0;
                     for (Manga m : found) {
                         double sc = score(m);
-                        if (sc > top || sc == top && pick != null && sc > 0 && !exact(pick) && exact(m)) {
+                        boolean better;
+                        if (pick == null) better = sc > top;
+                        else if (dropped(pick) != dropped(m) && Math.abs(sc - top) <= 0.05) better = sc > 0 && !dropped(m);
+                        else better = sc > top || sc == top && sc > 0 && !exact(pick) && exact(m);
+                        if (better) {
                             top = sc;
                             pick = m;
                         }
@@ -1187,7 +1322,20 @@ public final class Finder {
                             }
                         }
                     }
+                    if (pick != null && top >= ACCEPT && dropped(pick) && qi + 1 < qs.size()) {
+                        droppedOnly.putIfAbsent(s.id, pick);
+                        trace("search " + s.id + ": only a dropped entry so far, trying the next name");
+                        pick = null;
+                    }
+                    if (pick == null && qi + 1 >= qs.size()) {
+                        Manga kept = droppedOnly.remove(s.id);
+                        if (kept != null) {
+                            pick = kept;
+                            top = ACCEPT;
+                        }
+                    }
                     if (pick != null && top >= ACCEPT) {
+                        droppedOnly.remove(s.id);
                         pick.sourceId = s.id;
                         synchronized (this) {
                             if (matches.containsKey(s.id)) {
@@ -1249,6 +1397,7 @@ public final class Finder {
             int got = -1;
             try {
                 String key = id + "|" + m.url;
+                lockState(key);
                 Object[] hit = CHAPTERS.get(key);
                 List<Chapter> list;
                 if (hit != null && System.currentTimeMillis() - (Long) hit[0] < CHAPTER_TTL) {
@@ -1298,6 +1447,13 @@ public final class Finder {
                         lists.put(id, list);
                     }
                     hand(id, list);
+                    List<Chapter> probe = list;
+                    LOCK_POOL.execute(() -> {
+                        int locked = probeLocks(id, m, probe);
+                        if (locked < 0) return;
+                        trace("chapters " + id + ": " + locked + "/" + probe.size() + " locked behind login");
+                        if (locked > 0) publish(done);
+                    });
                 }
                 got = list.size();
             } catch (Exception e) {
@@ -1389,6 +1545,14 @@ public final class Finder {
                 total0 = total;
                 seq = ++publishSeq;
             }
+            for (Map.Entry<String, List<Chapter>> le : lists0.entrySet()) {
+                Match mm = matches0.get(le.getKey());
+                java.util.Set<String> locked = mm == null || mm.manga == null ? null : LOCKS.get(le.getKey() + "|" + mm.manga.url);
+                if (locked == null || locked.isEmpty()) continue;
+                List<Chapter> open = new ArrayList<>();
+                for (Chapter c : le.getValue()) if (!locked.contains(c.url)) open.add(c);
+                le.setValue(open);
+            }
             Result r = new Result(merge(lists0, matches0), searched0, total0, last);
             r.blocked = blocked.size();
             r.elsewhere = elsewhere;
@@ -1446,6 +1610,10 @@ public final class Finder {
                 boolean raw = isRaw(info.lang) && told >= 0;
                 if (raw && !inStep(e.getValue(), told, toldAt)) continue;
                 int q = Sources.quality(id);
+                boolean english = "en".equals(info.lang);
+                List<String> names = english ? seriesNames(m.manga) : null;
+                java.util.Set<String> norms = new java.util.HashSet<>();
+                if (english) for (String n : names) if (n != null) norms.add(com.mancat.engine.source.TitleMatch.normalize(n));
                 for (Chapter c : e.getValue()) {
                     String k = Chapter.key(c);
                     if (k == null) continue;
@@ -1460,8 +1628,9 @@ public final class Finder {
                     if (dup) continue;
                     en.options.add(new Option(id, info.lang, m.manga, c, q));
                     if (c.dateUploaded > en.date) en.date = c.dateUploaded;
-                    String t = cleanTitle(c.name, k, seriesNames(m.manga));
-                    if (en.title.isEmpty() && !t.isEmpty() && "en".equals(info.lang)) en.title = t;
+                    if (!english || !en.title.isEmpty()) continue;
+                    String t = cleanTitle(c.name, k, names, norms);
+                    if (!t.isEmpty()) en.title = t;
                 }
             }
             List<Entry> out = new ArrayList<>(by.values());
@@ -1513,7 +1682,7 @@ public final class Finder {
                 JsonObject o = JsonParser.object().from(raw);
                 long age = System.currentTimeMillis() - o.getLong("at", 0);
                 if (age > KEEP_TTL) return null;
-                recheck = age > MATCH_TTL || o.getInt("sources", 0) != Sources.count();
+                recheck = age > MATCH_TTL || o.getInt("sources", 0) != Sources.count() || o.getBoolean("partial", false);
                 Map<String, Manga> out = new LinkedHashMap<>();
                 JsonArray a = o.getArray("list");
                 for (int i = 0; i < a.size(); i++) {
@@ -1522,7 +1691,7 @@ public final class Finder {
                     mg.sourceId = m.getString("s", "");
                     mg.url = m.getString("u", "");
                     mg.title = m.getString("t", "");
-                    if (variant(mg.title)) return null;
+                    if (variant(mg.title) || dropped(mg)) return null;
                     out.put(mg.sourceId, mg);
                 }
                 if (out.isEmpty()) return null;
@@ -1538,7 +1707,19 @@ public final class Finder {
             }
         }
 
+        private void savePartial() {
+            boolean save;
+            synchronized (this) {
+                save = !fromCache || recheck;
+            }
+            if (save) saveMatches(true);
+        }
+
         private void saveMatches() {
+            saveMatches(false);
+        }
+
+        private void saveMatches(boolean partial) {
             if (sp == null) return;
             synchronized (this) {
                 if (lists.isEmpty()) return;
@@ -1556,6 +1737,7 @@ public final class Finder {
             JsonObject o = new JsonObject();
             o.put("at", System.currentTimeMillis());
             o.put("sources", Sources.count());
+            if (partial) o.put("partial", true);
             o.put("list", a);
             sp.edit().putString("m:" + show.id, JsonWriter.string(o)).apply();
         }
@@ -1567,6 +1749,14 @@ public final class Finder {
 
     public static boolean isRaw(String lang) {
         return lang != null && !"tr".equals(lang) && !"en".equals(lang);
+    }
+
+    private static final java.util.regex.Pattern DROPPED = java.util.regex.Pattern.compile(
+            "[\\[(]\\s*(b[ıi]rak[ıi]ld[ıi]|dropped|[iİ]ptal|cancell?ed)\\s*[\\])]|-b[ıi]rak[ıi]ld[ıi]/?$",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+
+    static boolean dropped(Manga m) {
+        return m.title != null && DROPPED.matcher(m.title).find() || m.url != null && DROPPED.matcher(m.url).find();
     }
 
     private static final java.util.regex.Pattern NOVEL = java.util.regex.Pattern.compile("(?i)\\b(web ?novel|novel|roman)\\b");
@@ -1597,7 +1787,10 @@ public final class Finder {
 
     private static final java.util.regex.Pattern EDGE = java.util.regex.Pattern.compile("^[\\s\\-–—:|,.]+|[\\s\\-–—:|,]+$");
 
-    static String cleanTitle(String name, String key, List<String> series) {
+    private static final java.util.regex.Pattern DASHED = java.util.regex.Pattern.compile("^\\s*[\\-–—:|].*");
+    private static final java.util.regex.Pattern BARE = java.util.regex.Pattern.compile("[\\p{N}\\p{P}\\p{S}\\s]+");
+
+    static String cleanTitle(String name, String key, List<String> series, java.util.Set<String> norms) {
         if (name == null) return "";
         String t = name.trim();
         String low = t.toLowerCase(java.util.Locale.ROOT);
@@ -1611,14 +1804,14 @@ public final class Finder {
             String after = t.substring(cut);
             String rest = EDGE.matcher(after).replaceAll("");
             java.util.regex.Matcher pm = PLAIN.matcher(rest);
-            if (rest.isEmpty() || pm.lookingAt() && pm.end() > 0 || after.matches("^\\s*[\\-–—:|].*")) t = rest;
+            if (rest.isEmpty() || pm.lookingAt() && pm.end() > 0 || DASHED.matcher(after).matches()) t = rest;
         }
         t = PLAIN.matcher(t).replaceFirst("").trim();
         t = EDGE.matcher(t).replaceAll("");
         if (t.equals(key)) return "";
         String norm = com.mancat.engine.source.TitleMatch.normalize(t);
-        for (String n : series) if (n != null && !norm.isEmpty() && norm.equals(com.mancat.engine.source.TitleMatch.normalize(n))) return "";
-        String rest = t.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{N}\\p{P}\\p{S}\\s]+", "");
+        if (!norm.isEmpty() && norms.contains(norm)) return "";
+        String rest = BARE.matcher(t.toLowerCase(java.util.Locale.ROOT)).replaceAll("");
         if (rest.isEmpty() || NUMBERED.contains(rest)) return "";
         return t;
     }

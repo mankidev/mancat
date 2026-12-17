@@ -63,7 +63,8 @@ final class Net {
         else URGENT.remove();
     }
 
-    static <T> java.util.concurrent.Callable<T> carry(java.util.concurrent.Callable<T> job) {
+    static <T> java.util.concurrent.Callable<T> carry(java.util.concurrent.Callable<T> given) {
+        java.util.concurrent.Callable<T> job = Trace.carry(given);
         if (!urgent()) return job;
         return () -> {
             boolean was = urgent();
@@ -207,6 +208,17 @@ final class Net {
         }
     }
 
+    static int spare(String host) {
+        Gate g = GATES.get(host);
+        if (g == null) return -1;
+        synchronized (g) {
+            long now = System.currentTimeMillis();
+            if (g.blocked > now) return 0;
+            if (g.left < 0 || now - g.learned >= 61000) return -1;
+            return Math.max(0, g.left - g.sent);
+        }
+    }
+
     static boolean low(String host) {
         Gate g = GATES.get(host);
         if (g == null) return false;
@@ -266,10 +278,27 @@ final class Net {
         }
     }
 
+    private static final long DOWN_MS = 60L * 1000;
+
+    public static void networkChanged() {
+        if (DOWN.isEmpty()) return;
+        com.mancat.app.AppLog.add("network changed, unreachable list cleared: " + DOWN.keySet());
+        DOWN.clear();
+    }
+    private static final Map<String, Long> DOWN = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static boolean unreachable(IOException e) {
+        if (e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException) return true;
+        String m = String.valueOf(e.getMessage());
+        return e instanceof java.net.SocketTimeoutException && m.contains("failed to connect");
+    }
+
     static byte[] raw(String url, Object body, Map<String, String> headers, double perSecond, int tries) throws IOException {
         IOException last = null;
         for (int attempt = 0; attempt < tries; attempt++) {
             URL u = new URL(url);
+            Long down = DOWN.get(u.getHost());
+            if (down != null && down > System.currentTimeMillis()) throw new IOException("host unreachable, skipping: " + u.getHost());
             yieldToFront();
             pace(u.getHost(), perSecond);
             try {
@@ -277,13 +306,15 @@ final class Net {
                 if (still != null && !still.getAsBoolean()) throw new Skipped();
                 long started = android.os.SystemClock.uptimeMillis();
                 if (com.mancat.app.Sources.lewdHost(u.getHost())) throw new IOException("blocked in region");
+                java.net.Proxy proxy = com.mancat.app.Split.via(u.getHost());
                 long waited = android.os.SystemClock.uptimeMillis() - started;
-                HttpURLConnection c = (HttpURLConnection) u.openConnection();
-                c.setConnectTimeout(15000);
+                HttpURLConnection c = (HttpURLConnection) (proxy == null ? u.openConnection() : u.openConnection(proxy));
+                c.setConnectTimeout(8000);
                 c.setReadTimeout(30000);
                 c.setRequestProperty("User-Agent", UA);
                 c.setRequestProperty("Accept", "application/json, */*");
                 if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+                long connected = 0;
                 try {
                     if (body != null) {
                         byte[] data = (body instanceof byte[] ? (byte[]) body : JsonWriter.string(body).getBytes(StandardCharsets.UTF_8));
@@ -291,13 +322,22 @@ final class Net {
                         c.setRequestMethod("POST");
                         if (headers == null || !headers.containsKey("Content-Type")) c.setRequestProperty("Content-Type", "application/json");
                         c.setFixedLengthStreamingMode(data.length);
+                        long c0 = android.os.SystemClock.uptimeMillis();
+                        c.connect();
+                        connected = android.os.SystemClock.uptimeMillis() - c0;
                         try (OutputStream out = c.getOutputStream()) {
                             out.write(data);
                         }
+                    } else {
+                        long c0 = android.os.SystemClock.uptimeMillis();
+                        c.connect();
+                        connected = android.os.SystemClock.uptimeMillis() - c0;
                     }
                     int code = c.getResponseCode();
-                    com.mancat.app.AppLog.net(c.getRequestMethod(), u.toString() + query(body) + limits(u.getHost(), c), code, android.os.SystemClock.uptimeMillis() - started, null, waited);
+                    long took = android.os.SystemClock.uptimeMillis() - started;
+                    com.mancat.app.AppLog.net(c.getRequestMethod(), u.toString() + query(body) + limits(u.getHost(), c) + (took > 1000 ? " [connect " + connected + " ms]" : ""), code, took, proxy, waited);
                     learn(u.getHost(), c);
+                    Trace.request(u.getHost(), u.getPath(), code, android.os.SystemClock.uptimeMillis() - started);
                     if (code == 429 || code >= 500) {
                         long after = Math.max(1, number(c.getHeaderField("Retry-After"), 2));
                         long until = System.currentTimeMillis() + after * 1000;
@@ -323,8 +363,18 @@ final class Net {
                 } catch (Status s) {
                     throw s;
                 } catch (IOException e) {
-                    com.mancat.app.AppLog.netFail(body == null ? "GET" : "POST", u.toString(), android.os.SystemClock.uptimeMillis() - started, null, waited, e);
+                    com.mancat.app.AppLog.netFail(body == null ? "GET" : "POST", u.toString(), android.os.SystemClock.uptimeMillis() - started, proxy, waited, e);
+                    Trace.request(u.getHost(), u.getPath() + " (" + e.getClass().getSimpleName() + ")", 0, android.os.SystemClock.uptimeMillis() - started);
                     last = e;
+                    if (proxy == null && com.mancat.app.Split.learn(u.getHost(), e)) {
+                        attempt--;
+                        continue;
+                    }
+                    if (unreachable(e)) {
+                        DOWN.put(u.getHost(), System.currentTimeMillis() + DOWN_MS);
+                        com.mancat.app.AppLog.add("host unreachable, skipped for 1 min: " + u.getHost());
+                        throw e;
+                    }
                     if (attempt + 1 >= tries) throw e;
                     sleep(1000L * (attempt + 1));
                 }

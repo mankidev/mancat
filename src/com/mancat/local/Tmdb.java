@@ -11,13 +11,11 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.regex.Pattern;
 
@@ -40,10 +38,6 @@ final class Tmdb {
         this.pool = pool;
     }
 
-    static boolean generic(String t) {
-        return t == null || t.trim().isEmpty() || GENERIC.matcher(t.trim()).matches();
-    }
-
     JsonObject get(String path, long ttl, String... kv) throws IOException {
         if (Keys.TMDB.isEmpty()) return new JsonObject();
         TreeMap<String, String> params = new TreeMap<>();
@@ -59,28 +53,12 @@ final class Tmdb {
         return o;
     }
 
-    JsonObject get(String path, String... kv) throws IOException {
-        return get(path, 86400 * 3, kv);
-    }
-
     JsonArray search(String query) throws IOException {
         return J.a(get("/search/tv", 86400 * 14, "query", query, "include_adult", "true"), "results");
     }
 
-    JsonObject show(int tv) throws IOException {
-        return get("/tv/" + tv, "language", LANG);
-    }
-
-    JsonObject season(int tv, int number, String language) throws IOException {
-        return get("/tv/" + tv + "/season/" + number, 43200, "language", language);
-    }
-
     JsonObject images(int id, String kind) throws IOException {
         return get("/" + kind + "/" + id + "/images", 86400 * 7, "include_image_language", "null,en,ja");
-    }
-
-    JsonObject movie(int id, String language) throws IOException {
-        return get("/movie/" + id, "language", language);
     }
 
     static LocalDate date(String s) {
@@ -95,21 +73,6 @@ final class Tmdb {
         if (!LANGS.contains(J.s(r, "original_language"))) return false;
         for (Object g : J.a(r, "genre_ids")) if (g instanceof Number && ((Number) g).intValue() == 16) return true;
         return false;
-    }
-
-    Integer findMovie(List<String> titles, LocalDate start) throws IOException {
-        for (String t : new LinkedHashSet<>(titles)) {
-            if (t == null || t.isEmpty()) continue;
-            JsonArray results = J.a(get("/search/movie", 86400 * 14, "query", t, "include_adult", "true"), "results");
-            for (int i = 0; i < Math.min(8, results.size()); i++) {
-                Object r = results.get(i);
-                if (!animated(r)) continue;
-                LocalDate rel = date(J.s(r, "release_date"));
-                if (start != null && rel != null && Math.abs(java.time.temporal.ChronoUnit.DAYS.between(start, rel)) > 120) continue;
-                return J.i(r, "id", 0);
-            }
-        }
-        return null;
     }
 
     Integer find(List<String> titles, LocalDate start) throws IOException {
@@ -163,58 +126,6 @@ final class Tmdb {
         String s = strip ? baseTitle(t) : (t == null ? "" : t);
         s = ARTICLES.matcher(s.toLowerCase(java.util.Locale.ROOT)).replaceAll("");
         return NON_WORD.matcher(s).replaceAll("");
-    }
-
-    private static JsonObject ep(int season, Object e, Object en) {
-        return J.obj("season", season, "number", J.i(e, "episode_number", 0), "title", J.s(e, "name", ""),
-                "titleEn", J.s(en, "name", ""), "overview", J.first(J.s(e, "overview"), J.s(en, "overview"), ""),
-                "still", J.s(e, "still_path"), "air", J.s(e, "air_date"), "runtime", J.n(e, "runtime"));
-    }
-
-    private static Map<Integer, Object> byNumber(JsonObject season) {
-        Map<Integer, Object> m = new HashMap<>();
-        for (Object e : J.a(season, "episodes")) m.put(J.i(e, "episode_number", 0), e);
-        return m;
-    }
-
-    Object[] episodes(int tv) throws Exception {
-        JsonObject info = show(tv);
-        List<Integer> numbers = new ArrayList<>();
-        for (Object s : J.a(info, "seasons")) if (J.i(s, "season_number", 0) > 0) numbers.add(J.i(s, "season_number", 0));
-        Map<Integer, Future<JsonObject>> tr = new HashMap<>();
-        Map<Integer, Future<JsonObject>> en = new HashMap<>();
-        for (int n : numbers) {
-            tr.put(n, pool.submit(Net.carry(() -> season(tv, n, LANG))));
-            en.put(n, pool.submit(Net.carry(() -> season(tv, n, "en-US"))));
-        }
-        List<JsonObject> out = new ArrayList<>();
-        for (int n : numbers) {
-            Map<Integer, Object> eng = byNumber(en.get(n).get());
-            for (Object e : J.a(tr.get(n).get(), "episodes")) out.add(ep(n, e, eng.get(J.i(e, "episode_number", 0))));
-        }
-        List<Integer> bare = new ArrayList<>();
-        for (JsonObject e : out) {
-            int s = J.i(e, "season", 0);
-            if (generic(J.s(e, "title")) && generic(J.s(e, "titleEn")) && !bare.contains(s)) bare.add(s);
-        }
-        if (!bare.isEmpty()) {
-            Map<Integer, Future<JsonObject>> ja = new HashMap<>();
-            for (int n : bare) ja.put(n, pool.submit(Net.carry(() -> season(tv, n, "ja-JP"))));
-            for (JsonObject e : out) {
-                int s = J.i(e, "season", 0);
-                if (!ja.containsKey(s) || !generic(J.s(e, "title")) || !generic(J.s(e, "titleEn"))) continue;
-                Object hit = byNumber(ja.get(s).get()).get(J.i(e, "number", 0));
-                e.put("titleJa", J.s(hit, "name", ""));
-            }
-        }
-        return new Object[]{info, out};
-    }
-
-    List<JsonObject> specials(int tv) throws IOException {
-        Map<Integer, Object> eng = byNumber(season(tv, 0, "en-US"));
-        List<JsonObject> out = new ArrayList<>();
-        for (Object e : J.a(season(tv, 0, LANG), "episodes")) out.add(ep(0, e, eng.get(J.i(e, "episode_number", 0))));
-        return out;
     }
 
     private static Bitmap image(String url, int max) throws IOException {

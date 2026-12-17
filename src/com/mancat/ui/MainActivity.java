@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
 
     static final ExecutorService IO = Executors.newFixedThreadPool(3, com.mancat.app.Pools.low("home-io"));
+    private static final ExecutorService FIRST = Executors.newFixedThreadPool(2, com.mancat.app.Pools.low("home-first"));
     private static final ExecutorService DISCOVER = Executors.newSingleThreadExecutor(com.mancat.app.Pools.low("discover"));
     private static final ExecutorService DISCOVER_REST = Executors.newCachedThreadPool(com.mancat.app.Pools.low("discover-rest"));
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -77,6 +78,7 @@ public final class MainActivity extends Activity {
         backSeries = intent.getIntExtra("from", 0);
         backTab = tab;
         discoverGenre = q != null && !q.isEmpty() ? "" : g;
+        discoverSort = "";
         discoverQuery = q != null && !q.isEmpty() ? q : "";
         discoverCommit = discoverQuery;
         tabKeys.remove(1);
@@ -258,7 +260,10 @@ public final class MainActivity extends Activity {
         }
         if (!restored) showIntro();
         restored = false;
-        IO.execute(() -> {
+        main.postDelayed(() -> {
+            if (intro != null && !isFinishing()) failed();
+        }, 20000);
+        FIRST.execute(() -> {
             try {
                 List<Show> list = App.api().home();
                 for (Show s : list) SeriesActivity.PREVIEW.put(s.id, s);
@@ -359,8 +364,71 @@ public final class MainActivity extends Activity {
         return out;
     }
 
+    private static List<Integer> idList(String s) {
+        List<Integer> out = new ArrayList<>();
+        for (String p : s.split(",")) {
+            try {
+                if (!p.isEmpty()) out.add(Integer.parseInt(p));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    private static String idText(List<Integer> ids) {
+        StringBuilder b = new StringBuilder();
+        for (int id : ids) {
+            if (b.length() > 0) b.append(',');
+            b.append(id);
+        }
+        return b.toString();
+    }
+
+    private static List<Show> dailyHeroes(List<Show> pool) {
+        java.util.Map<Integer, Show> byId = new java.util.LinkedHashMap<>();
+        for (Show s : pool) if (s.logo != null) byId.putIfAbsent(s.id, s);
+        long today = java.time.LocalDate.now().toEpochDay();
+        String[] saved = App.prefs().heroPick().split("\\|", -1);
+        long day = -1;
+        try {
+            day = Long.parseLong(saved[0]);
+        } catch (NumberFormatException ignored) {
+        }
+        List<Integer> kept = saved.length > 1 ? idList(saved[1]) : new ArrayList<>();
+        List<Integer> prev = saved.length > 2 ? idList(saved[2]) : new ArrayList<>();
+        if (day != today) {
+            prev = kept;
+            kept = new ArrayList<>();
+        }
+        List<Integer> pick = new ArrayList<>();
+        for (int id : kept) if (byId.containsKey(id) && pick.size() < 7) pick.add(id);
+        List<Integer> rest = new ArrayList<>(byId.keySet());
+        java.util.Collections.shuffle(rest, new java.util.Random(today));
+        for (int id : rest) if (pick.size() < 7 && !prev.contains(id) && !pick.contains(id)) pick.add(id);
+        for (int id : rest) if (pick.size() < 7 && !pick.contains(id)) pick.add(id);
+        if (App.api().hiddenReal() && !pick.equals(kept)) App.prefs().setHeroPick(today + "|" + idText(pick) + "|" + idText(prev));
+        List<Show> out = new ArrayList<>();
+        for (int id : pick) out.add(byId.get(id));
+        return out;
+    }
+
     private static long slot() {
         return System.currentTimeMillis() / (3 * 3600000L);
+    }
+
+    private static java.util.function.Function<java.util.Set<Integer>, List<Show>> pages(String genre, String sort, List<Integer> seeds) {
+        int[] page = {1};
+        return skip -> {
+            try {
+                page[0]++;
+                com.mancat.api.Api.Page p = App.api().browse(page[0], "", genre, sort);
+                List<Show> got = fresh(visible(p.shows), seeds);
+                got.removeIf(x -> skip.contains(x.id));
+                return p.next || !got.isEmpty() ? got : null;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
     }
 
     private static List<Show> pool(String genre, String sort) throws Exception {
@@ -371,17 +439,26 @@ public final class MainActivity extends Activity {
 
     private static final String[] CATEGORIES = {"Action", "Romance", "Fantasy", "Comedy", "Isekai", "Ecchi", "Drama", "Mystery", "Horror", "Slice of Life"};
 
+    void refreshForYou() {
+        moreKey = null;
+        loadMore();
+    }
+
     private void loadMore() {
         List<Integer> seeds = new ArrayList<>();
         for (com.mancat.app.History.Item h : com.mancat.app.History.all()) if (!seeds.contains(h.show) && seeds.size() < 10) seeds.add(h.show);
-        for (int f : Library.followIds()) if (!seeds.contains(f) && seeds.size() < 15) seeds.add(f);
-        String k = seeds + "|" + App.prefs().mature() + "|" + slot();
+        for (int f : com.mancat.app.Signals.top(8)) if (!seeds.contains(f) && seeds.size() < 16) seeds.add(f);
+        for (int f : Library.followIds()) if (!seeds.contains(f) && seeds.size() < 21) seeds.add(f);
+        List<Integer> sortedSeeds = new ArrayList<>(seeds);
+        java.util.Collections.sort(sortedSeeds);
+        String k = sortedSeeds + "|" + App.prefs().mature() + "|" + slot() + "|" + App.prefs().tasteList(true) + App.prefs().tasteList(false);
         if (k.equals(moreKey)) return;
         moreKey = k;
-        int last = seeds.isEmpty() ? 0 : seeds.get(0);
         List<Object[]> personal = new ArrayList<>();
         List<Object[]> general = new ArrayList<>();
         java.util.Set<String> topGenres = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+        List<Object[]> before = moreRows != null ? new ArrayList<>(moreRows) : new ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(2);
         Runnable push = () -> {
             List<Object[]> all = new ArrayList<>();
             synchronized (personal) {
@@ -390,11 +467,19 @@ public final class MainActivity extends Activity {
             synchronized (general) {
                 for (Object[] r : general) if (r.length < 4 || !topGenres.contains((String) r[3])) all.add(r);
             }
+            if (left.get() > 0) {
+                java.util.Set<Object> titles = new java.util.HashSet<>();
+                for (Object[] r : all) titles.add(r[0]);
+                for (int i = 0; i < before.size(); i++) {
+                    Object[] r = before.get(i);
+                    if (titles.add(r[0])) all.add(Math.min(i, all.size()), r);
+                }
+            }
             pushMore(all);
         };
-        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(2);
         Runnable finish = () -> {
             if (left.decrementAndGet() > 0) return;
+            push.run();
             int n;
             synchronized (personal) {
                 n = personal.size();
@@ -424,19 +509,22 @@ public final class MainActivity extends Activity {
                 App.api().warmBrowse(warm);
                 for (String[] g : GENERAL) {
                     try {
-                        add.accept(general, new Object[]{com.mancat.app.L.t(g[0]), head(fresh(visible(App.api().browse(1, "", g[1], g[2]).shows), seeds), 20), true});
+                        List<Show> r = fresh(visible(App.api().browse(1, "", g[1], g[2]).shows), seeds);
+                        add.accept(general, new Object[]{com.mancat.app.L.t(g[0]), head(r, 20), true, null, r, pages(g[1], g[2], seeds)});
                     } catch (Exception ignored) {
                     }
                 }
                 try {
                     List<Show> r = fresh(visible(pool("", "mdnew")), seeds);
-                    add.accept(general, new Object[]{com.mancat.app.L.t("Fresh finds"), head(mix(r, "mdnew", leads), 20), true});
+                    List<Show> m = mix(r, "mdnew", leads);
+                    add.accept(general, new Object[]{com.mancat.app.L.t("Fresh finds"), head(m, 20), true, null, m, pages("", "mdnew", seeds)});
                 } catch (Exception ignored) {
                 }
                 for (String g : CATEGORIES) {
                     try {
                         List<Show> r = fresh(visible(pool(g, "")), seeds);
-                        add.accept(general, new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20), true, g});
+                        List<Show> m = mix(r, g, leads);
+                        add.accept(general, new Object[]{com.mancat.api.Genres.tr(g), head(m, 20), true, g, m, pages(g, "", seeds)});
                     } catch (Exception ignored) {
                     }
                 }
@@ -444,28 +532,54 @@ public final class MainActivity extends Activity {
                 finish.run();
             }
         });
-        if (seeds.isEmpty()) {
-            finish.run();
-            return;
-        }
         IO.execute(() -> {
             try {
-                List<Show> mine = new ArrayList<>();
+                Object[] quick = null;
+                List<String> knownTaste = App.api().taste();
+                main.post(() -> {
+                    if (phone != null) phone.setTaste(knownTaste);
+                });
                 try {
+                    List<Show> last = fresh(visible(App.api().recommendLast()), seeds);
+                    if (!last.isEmpty()) {
+                        quick = new Object[]{com.mancat.app.L.t("For you"), head(last, 20), false, null, new ArrayList<>(last), null, true};
+                        add.accept(personal, quick);
+                    }
+                } catch (Exception ignored) {
+                }
+                Object[] stale = quick;
+                try {
+                    List<Integer> start = new ArrayList<>(seeds);
+                    if (start.isEmpty()) for (Show s : visible(pool("", ""))) if (start.size() < 12) start.add(s.id);
+                    java.util.Set<Integer> cold = com.mancat.app.Signals.cold();
+                    List<Show> forYou = fresh(visible(App.api().recommend(start)), seeds);
+                    forYou.removeIf(x -> cold.contains(x.id));
+                    java.util.function.Function<java.util.Set<Integer>, List<Show>> pager = skip -> {
+                        try {
+                            boolean[] more = {false};
+                            java.util.Set<Integer> avoid = new java.util.HashSet<>(skip);
+                            avoid.addAll(cold);
+                            List<Show> got = fresh(visible(App.api().recommendPage(start, avoid, more)), seeds);
+                            got.removeIf(x -> cold.contains(x.id));
+                            return more[0] || !got.isEmpty() ? got : null;
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                    };
+                    List<String> taste = App.api().taste();
+                    main.post(() -> {
+                        if (phone != null) phone.setTaste(taste);
+                    });
+                    synchronized (personal) {
+                        if (stale != null) personal.remove(stale);
+                    }
+                    add.accept(personal, new Object[]{com.mancat.app.L.t("For you"), head(forYou, 20), false, null, new ArrayList<>(forYou), pager, true});
+                } catch (Exception ignored) {
+                }
+                List<Show> mine = new ArrayList<>();
+                if (!seeds.isEmpty()) try {
                     mine = App.api().shows(seeds);
                 } catch (Exception ignored) {
-                }
-                try {
-                    add.accept(personal, new Object[]{com.mancat.app.L.t("For you"), head(fresh(visible(App.api().recommend(seeds)), seeds), 20)});
-                } catch (Exception ignored) {
-                }
-                Show lastShow = null;
-                for (Show s : mine) if (s.id == last) lastShow = s;
-                if (lastShow != null) {
-                    try {
-                        add.accept(personal, new Object[]{com.mancat.app.L.f("Because you read %s", Show.clean(lastShow.title)), head(fresh(visible(App.api().moreSimilar(last, 1)), seeds), 20)});
-                    } catch (Exception ignored) {
-                    }
                 }
                 java.util.Map<String, Integer> count = new java.util.HashMap<>();
                 for (Show s : mine) for (String g : s.genres) count.merge(g, 1, Integer::sum);
@@ -476,7 +590,8 @@ public final class MainActivity extends Activity {
                     try {
                         List<Show> r = fresh(visible(App.api().browse(1, "", g, "").shows), seeds);
                         topGenres.add(g);
-                        add.accept(personal, new Object[]{com.mancat.api.Genres.tr(g), head(mix(r, g, leads), 20)});
+                        List<Show> m = mix(r, g, leads);
+                        add.accept(personal, new Object[]{com.mancat.api.Genres.tr(g), head(m, 20), false, null, m, pages(g, "", seeds)});
                     } catch (Exception ignored) {
                     }
                 }
@@ -809,6 +924,11 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (phone != null && phone.closeSheet()) return;
+        if (filterSheet != null && filterSheet.open()) {
+            filterSheet.close();
+            return;
+        }
         if (backSeries != 0 && tab == 1) {
             int id = backSeries;
             int to = backTab;
@@ -846,7 +966,7 @@ public final class MainActivity extends Activity {
             List<Show> suggested = visible(recs);
             List<Show> tiles = new ArrayList<>();
             java.util.Set<Integer> tileIds = new java.util.HashSet<>();
-            for (Show s : visible(hiddenShows)) if (s.logo != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
+            for (Show s : dailyHeroes(visible(hiddenShows))) if (tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
             for (Show s : shows) if (s.logo != null && s.hero != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
             for (Show s : visible(recs)) if (s.logo != null && s.hero != null && tiles.size() < 7 && tileIds.add(s.id)) tiles.add(s);
             List<Show> cards = new ArrayList<>();
@@ -1150,6 +1270,8 @@ public final class MainActivity extends Activity {
     private boolean discoverNext;
     private String discoverQuery = "";
     private String discoverGenre = "";
+    private String discoverSort = "";
+    private FilterSheet filterSheet;
     private LinearLayout discoverGrid;
     private View focusSink;
 
@@ -1266,6 +1388,7 @@ public final class MainActivity extends Activity {
             discoverHold = false;
             String q = v.getText().toString().trim();
             discoverCommit = q;
+            com.mancat.app.Signals.searched(q, 0);
             if (q.equals(discoverQuery) && discoverGrid.getChildCount() > 0) {
                 View first = discoverGrid.getChildAt(0);
                 Object id = first instanceof LinearLayout && ((LinearLayout) first).getChildCount() > 0 ? ((LinearLayout) first).getChildAt(0).getTag() : null;
@@ -1277,25 +1400,40 @@ public final class MainActivity extends Activity {
             if (im != null) im.hideSoftInputFromWindow(v.getWindowToken(), 0);
             return true;
         });
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
+        boolean filtered = !discoverGenre.isEmpty() || !discoverSort.isEmpty();
+        ImageView filter = Ui.icon(this, R.drawable.ic_sliders, 20, filtered ? 0xFF0F0F0F : Ui.WHITE);
+        filter.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        filter.setBackground(Ui.round(this, filtered ? Ui.WHITE : 0xFF1A1A1A, 10));
+        filter.setFocusable(true);
+        filter.setContentDescription(com.mancat.app.L.t("Filters"));
+        filter.setOnClickListener(v -> {
+            android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (im != null) im.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            if (filterSheet != null && filterSheet.open()) return;
+            filterSheet = FilterSheet.open(this, root, discoverGenre, discoverSort, this::refilter);
+        });
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(Ui.dp(this, 44), -1);
+        fl.setMarginStart(Ui.dp(this, 8));
+        searchRow.addView(filter, fl);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 44));
         sl.bottomMargin = Ui.dp(this, 18);
-        col.addView(search, sl);
-        if (!discoverGenre.isEmpty()) {
+        col.addView(searchRow, sl);
+        if (filtered) {
             LinearLayout chip = new LinearLayout(this);
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
             chip.setBackground(Ui.round(this, Ui.WHITE, 8));
             TextView ct = Ui.line(this, 13, 500, 0xFF0F0F0F);
-            ct.setText(com.mancat.api.Genres.tr(discoverGenre));
+            ct.setText(filterText());
             chip.addView(ct);
             ImageView x = Ui.icon(this, R.drawable.ic_x, 16, 0xFF0F0F0F);
             LinearLayout.LayoutParams xl = new LinearLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16));
             xl.setMarginStart(Ui.dp(this, 6));
             chip.addView(x, xl);
-            chip.setOnClickListener(v -> {
-                discoverGenre = "";
-                render();
-            });
+            chip.setOnClickListener(v -> refilter("", ""));
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 32));
             cl.bottomMargin = Ui.dp(this, 18);
             col.addView(chip, cl);
@@ -1332,7 +1470,7 @@ public final class MainActivity extends Activity {
             if (last != null && last.getBottom() - (scroll.getHeight() + scroll.getScrollY()) < Ui.dp(this, 1800)) loadDiscover(scroll);
         });
         scroll.post(() -> {
-            if (discoverQuery.isEmpty() && discoverGenre.isEmpty() && browseCachePage > 0) restartDiscover(scroll, "");
+            if (discoverQuery.isEmpty() && discoverGenre.isEmpty() && discoverSort.isEmpty() && browseCachePage > 0) restartDiscover(scroll, "");
             else loadDiscover(scroll);
         });
         return scroll;
@@ -1376,7 +1514,7 @@ public final class MainActivity extends Activity {
         discoverRetries = 0;
         discoverGrid.removeAllViews();
         discoverGrid.setTag(null);
-        if (q.isEmpty() && discoverGenre.isEmpty() && browseCachePage > 0) {
+        if (q.isEmpty() && discoverGenre.isEmpty() && discoverSort.isEmpty() && browseCachePage > 0) {
             main.removeCallbacks(searchWarm);
             discoverPage = browseCachePage;
             discoverNext = browseCacheNext;
@@ -1415,19 +1553,20 @@ public final class MainActivity extends Activity {
         int page = discoverPage + 1;
         String q = discoverQuery;
         String genre = discoverGenre;
+        String sort = discoverSort;
         LinearLayout target = discoverGrid;
         discoverNote.setText("");
         discoverSpin.setVisibility(View.VISIBLE);
         DISCOVER.execute(() -> {
             try {
-                com.mancat.api.Api.Page got = App.api().browse(page, q, genre, "", true);
+                com.mancat.api.Api.Page got = App.api().browse(page, q, genre, sort, true);
                 for (Show s : got.shows) SeriesActivity.PREVIEW.put(s.id, s);
                 main.post(() -> {
-                    if (isFinishing() || target != discoverGrid || !q.equals(discoverQuery) || !genre.equals(discoverGenre)) return;
+                    if (isFinishing() || target != discoverGrid || !q.equals(discoverQuery) || !genre.equals(discoverGenre) || !sort.equals(discoverSort)) return;
                     discoverPage = page;
                     discoverNext = got.next;
                     discoverRetries = 0;
-                    if (q.isEmpty() && genre.isEmpty() && page == browseCachePage + 1) {
+                    if (q.isEmpty() && genre.isEmpty() && sort.isEmpty() && page == browseCachePage + 1) {
                         browseCache.addAll(got.shows);
                         browseCachePage = page;
                         browseCacheNext = got.next;
@@ -1445,7 +1584,7 @@ public final class MainActivity extends Activity {
                     addGrid(discoverGrid, list);
                     if (got.later) {
                         discoverNote.setText("");
-                        siteRest(scroll, target, page, q, genre, got.next);
+                        siteRest(scroll, target, page, q, genre, sort, got.next);
                         return;
                     }
                     discoverSpin.setVisibility(View.GONE);
@@ -1474,11 +1613,26 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void siteRest(ScrollView scroll, LinearLayout target, int page, String q, String genre, boolean aniNext) {
+    private void refilter(String genre, String sort) {
+        discoverGenre = genre;
+        discoverSort = sort;
+        tabKeys.remove(1);
+        tabViews.remove(1);
+        render();
+    }
+
+    private String filterText() {
+        List<String> parts = new java.util.ArrayList<>();
+        for (String p : discoverGenre.split("\\|")) if (!p.isEmpty()) parts.add(FilterSheet.label(p));
+        if (!discoverSort.isEmpty()) parts.add(FilterSheet.sortLabel(discoverSort));
+        return String.join(", ", parts);
+    }
+
+    private void siteRest(ScrollView scroll, LinearLayout target, int page, String q, String genre, String sort, boolean aniNext) {
         DISCOVER_REST.execute(() -> {
             com.mancat.api.Api.Page rest;
             try {
-                rest = App.api().browseRest(page, q, genre);
+                rest = App.api().browseRest(page, q, genre, sort);
             } catch (Exception e) {
                 rest = null;
             }
@@ -1587,6 +1741,8 @@ public final class MainActivity extends Activity {
             row.addView(cell, cl);
             cell.setTag(s.id);
             cell.setOnClickListener(v -> {
+                if (col == discoverGrid && !discoverQuery.isEmpty()) com.mancat.app.Signals.searched(discoverQuery, s.id);
+                SeriesActivity.PREVIEW.putIfAbsent(s.id, s);
                 SeriesActivity.open(this, s.id);
             });
             if (secretOpen && tab == 2 && Library.secret(s.id)) cell.setOnLongClickListener(v -> {
@@ -1599,8 +1755,7 @@ public final class MainActivity extends Activity {
                 }).start();
                 return true;
             });
-            if (secretOpen && tab == 2 && Library.secret(s.id)) SeriesActivity.warmOn(cell, s.id);
-            else HoldCard.attach(this, cell, img, s);
+            SeriesActivity.warmOn(cell, s.id);
         }
     }
 
@@ -1614,7 +1769,7 @@ public final class MainActivity extends Activity {
             h.setText(title);
             row.addView(h, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        ImageView gear = Ui.icon(this, R.drawable.ic_settings, 22, 0xCCFFFFFF);
+        ImageView gear = Ui.icon(this, R.drawable.ic_settings, 22, Ui.WHITE);
         gear.setScaleType(ImageView.ScaleType.CENTER);
         gear.setOnClickListener(v -> SettingsActivity.open(this));
         row.addView(gear, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));

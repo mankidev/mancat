@@ -35,10 +35,6 @@ final class Similar {
         for (int i = 0; i < uuids.length; i++) uuidIndex.put(uuids[i], i);
     }
 
-    static Similar get() {
-        return current;
-    }
-
     static Similar coread() {
         return co;
     }
@@ -51,7 +47,10 @@ final class Similar {
 
     static void init(Context c, java.util.concurrent.ExecutorService pool) {
         Context app = c.getApplicationContext();
-        pool.execute(() -> load(app, "similar", "checked"));
+        pool.execute(() -> {
+            new java.io.File(app.getFilesDir(), "similar.bin").delete();
+            new java.io.File(app.getFilesDir(), "similar.sha").delete();
+        });
         pool.execute(() -> load(app, "coread", "checked_coread"));
     }
 
@@ -153,21 +152,6 @@ final class Similar {
 
     private static int intAt(byte[] b, int p) {
         return (b[p] & 0xff) << 24 | (b[p + 1] & 0xff) << 16 | (b[p + 2] & 0xff) << 8 | (b[p + 3] & 0xff);
-    }
-
-    int keyOf(String uuid) {
-        Integer i = uuid == null ? null : uuidIndex.get(uuid);
-        return i == null ? 0 : -(i + 1);
-    }
-
-    String uuidOf(int key) {
-        int i = -key - 1;
-        return key < 0 && i < uuids.length ? uuids[i] : null;
-    }
-
-    int flags(int key) {
-        Integer p = at.get(key);
-        return p == null ? -1 : body[p + 4] & 0xff;
     }
 
     List<int[]> near(int key) {

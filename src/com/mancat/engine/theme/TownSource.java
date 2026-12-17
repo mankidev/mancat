@@ -42,7 +42,6 @@ public class TownSource extends BaseSource {
         return listing(info.baseUrl + "/hot/" + (page > 1 ? page + ".htm" : ""), 30);
     }
 
-    @Override
     public MangaPage latest(int page) throws IOException {
         return listing(info.baseUrl + "/latest/" + (page > 1 ? page + ".htm" : ""), 30);
     }

@@ -3,7 +3,6 @@ package com.mancat.local;
 import com.grack.nanojson.JsonArray;
 import com.grack.nanojson.JsonObject;
 import com.grack.nanojson.JsonParser;
-import com.grack.nanojson.JsonWriter;
 
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -14,9 +13,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 
-final class Translate {
+public final class Translate {
 
     static final String GOOGLE = "google";
     private static final String GOOGLE_URL = "https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=";
@@ -115,12 +113,6 @@ final class Translate {
         List<String> out = new ArrayList<>();
         for (Object o : a) out.add(o instanceof String ? (String) o : "");
         return out;
-    }
-
-    static final class KeyRejected extends IOException {
-        KeyRejected(String m) {
-            super(m);
-        }
     }
 
 }

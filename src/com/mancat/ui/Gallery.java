@@ -17,7 +17,6 @@ import android.widget.TextView;
 
 import com.mancat.api.Show;
 import com.mancat.app.App;
-import com.mancat.engine.comments.Comments;
 import com.mancat.image.Images;
 import com.mancat.source.Art;
 import com.mancat.source.Finder;
@@ -30,17 +29,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Pattern;
 
 final class Gallery {
-    private static final int CHAPTERS = 15;
-    private static final int PER_CHAPTER = 2;
     private static final int THUMB = 360;
     private static final int SOURCES = 5;
     private static final ExecutorService TAGS = Executors.newFixedThreadPool(2, com.mancat.app.Pools.low("gallery-tag"));
     private static final ExecutorService WORK = Executors.newFixedThreadPool(6, com.mancat.app.Pools.low("gallery"));
     private static final Map<Integer, Found> FOUND = new ConcurrentHashMap<>();
-    private static final Pattern NOISE = Pattern.compile("(?i)\\.gif(\\?|$)|sticker|emoji|emote|reaction|avatar|/smilies/");
 
     private static final class Found {
         final List<Art.Pic> shots = Collections.synchronizedList(new ArrayList<>());
@@ -48,8 +43,8 @@ final class Gallery {
         final List<Art.Pic> art = Collections.synchronizedList(new ArrayList<>());
         final List<Art.Pic> covers = Collections.synchronizedList(new ArrayList<>());
         final List<Art.Pic> people = Collections.synchronizedList(new ArrayList<>());
+        final List<Art.Pic> order = Collections.synchronizedList(new ArrayList<>());
         final Set<String> seen = ConcurrentHashMap.newKeySet();
-        final Set<String> asked = ConcurrentHashMap.newKeySet();
         final Set<String> checked = ConcurrentHashMap.newKeySet();
         final int[] page = new int[SOURCES];
         final boolean[] ended = new boolean[SOURCES];
@@ -105,13 +100,9 @@ final class Gallery {
     }
 
     private List<Art.Pic> items() {
-        List<Art.Pic> out = new ArrayList<>();
-        for (List<Art.Pic> l : java.util.Arrays.asList(found.shots, found.art, found.covers, found.people)) {
-            synchronized (l) {
-                out.addAll(l);
-            }
+        synchronized (found.order) {
+            return new ArrayList<>(found.order);
         }
-        return out;
     }
 
     boolean back() {
@@ -134,6 +125,7 @@ final class Gallery {
     private boolean add(List<Art.Pic> into, Art.Pic p) {
         if (p == null || p.thumb == null || p.thumb.isEmpty() || !found.seen.add(p.full)) return false;
         into.add(p);
+        found.order.add(p);
         return true;
     }
 
@@ -249,35 +241,6 @@ final class Gallery {
         }
     }
 
-    private void scanComments() {
-        Finder.Result r = Finder.last(show.id);
-        if (r == null) return;
-        List<Finder.Entry> entries = new ArrayList<>(r.entries);
-        Collections.sort(entries, (x, y) -> Float.compare(y.number, x.number));
-        int used = 0;
-        for (Finder.Entry e : entries) {
-            if (used >= CHAPTERS) break;
-            if (e.options.isEmpty()) continue;
-            used++;
-            int per = 0;
-            for (Finder.Option o : e.options) {
-                if (per >= PER_CHAPTER) break;
-                if (o.chapter == null || !found.asked.add(o.source + "|" + o.chapter.url)) continue;
-                per++;
-                task(() -> {
-                    List<String> urls = new ArrayList<>();
-                    com.mancat.engine.source.MangaSource src = o.engine();
-                    if (src != null) for (Comments.Comment c : src.comments(o.chapter)) {
-                        for (String u : c.images) if (!NOISE.matcher(u).find()) urls.add(u);
-                    }
-                    ui(() -> {
-                        for (String u : urls) shot(u);
-                    });
-                });
-            }
-        }
-    }
-
     private static final com.mancat.engine.net.Http PAGES = new com.mancat.engine.net.Http();
     private static final float[] SPOTS = {0.1f, 0.35f, 0.6f, 0.85f};
 
@@ -315,6 +278,7 @@ final class Gallery {
                         String url = pages.get(j);
                         if (!found.checked.add(url)) continue;
                         try {
+                            com.mancat.app.Data.waitForPages();
                             com.mancat.engine.net.Http.Response res = PAGES.execute(new com.mancat.engine.net.Http.Request(com.mancat.engine.source.Pages.resolve(url)).image().headers(src.imageHeaders(url)));
                             if (!res.ok() || res.body == null || !Images.seed(url, res.body)) continue;
                         } catch (Exception failed) {
@@ -353,17 +317,6 @@ final class Gallery {
         }
         double mean = sum / px.length;
         return Math.sqrt(Math.max(0, sq / px.length - mean * mean)) < 18;
-    }
-
-    private void shot(String url) {
-        if (found.seen.contains(url) || !found.checked.add(url)) return;
-        task(() -> {
-            boolean ok = usable(Images.now(url, THUMB));
-            ui(() -> {
-                if (ok) add(found.shots, new Art.Pic(url, url, "comment"));
-                refresh();
-            });
-        });
     }
 
     private static boolean usable(Bitmap b) {
@@ -484,7 +437,6 @@ final class Gallery {
         p.setTranslationY(h);
         p.animate().translationY(p.half).setDuration(280).setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start();
         refresh();
-        scanComments();
         scanPages();
         more();
     }

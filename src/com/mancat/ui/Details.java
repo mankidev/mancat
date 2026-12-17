@@ -54,6 +54,27 @@ public final class Details {
                 col.removeView(bones);
                 if (!a.isFinishing()) place();
             });
+            if (s.info.sitesLater) {
+                s.info.sitesLater = false;
+                java.util.List<Show> extra;
+                try {
+                    extra = App.api().similarSites(s.id);
+                } catch (Exception e) {
+                    extra = null;
+                }
+                java.util.List<Show> got = extra;
+                if (got != null && !got.isEmpty()) warm(got);
+                if (got != null && !got.isEmpty()) a.runOnUiThread(() -> {
+                    if (a.isFinishing()) return;
+                    boolean mature = App.prefs().mature();
+                    java.util.List<Show> list = new java.util.ArrayList<>();
+                    for (Show x : got) {
+                        if (x.mature && !mature || !seen.add(x.id)) continue;
+                        list.add(x);
+                    }
+                    if (!list.isEmpty()) drip(list, 0);
+                });
+            }
         }).start();
     }
 
@@ -119,6 +140,7 @@ public final class Details {
             try {
                 got = App.api().moreSimilar(id, next, true);
             } catch (Exception e) {
+                com.mancat.app.AppLog.add("similar more " + id + " page " + next + " failed: " + e);
                 got = null;
             }
             if (got != null && !got.isEmpty() && next < 20 && !com.mancat.app.Data.saving()) new Thread(() -> {
@@ -138,9 +160,16 @@ public final class Details {
                 if (found.isEmpty() || page >= 20) ended = true;
                 java.util.List<Show> fresh = new java.util.ArrayList<>();
                 for (Show x : found) if ((!x.mature || mature) && seen.add(x.id)) fresh.add(x);
+                com.mancat.app.AppLog.add("similar more " + id + " page " + next + ": got " + found.size() + ", new " + fresh.size() + (ended ? ", ended" : ""));
                 drip(fresh, 0);
             });
         }).start();
+    }
+
+    public static void warmUrls(java.util.List<String> urls) {
+        android.content.Context c = App.get();
+        int w = (c.getResources().getDisplayMetrics().widthPixels - Ui.dp(c, 32) - Ui.dp(c, 10) * 2) / 3;
+        for (int i = 0; i < Math.min(24, urls.size()); i++) com.mancat.image.Images.prefetch(com.mancat.image.Images.small(urls.get(i)), w);
     }
 
     public static void warm(java.util.List<Show> shows) {
@@ -149,10 +178,10 @@ public final class Details {
         boolean mature = App.prefs().mature();
         int n = 0;
         for (Show x : shows) {
-            if (n >= 12) break;
+            if (n >= 24) break;
             if (x.mature && !mature) continue;
             n++;
-            com.mancat.image.Images.prefetch(x.art(), w);
+            com.mancat.image.Images.prefetch(com.mancat.image.Images.small(x.art()), w);
         }
     }
 
@@ -172,7 +201,7 @@ public final class Details {
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
         img.setBackground(Ui.round(a, 0xFF1A1A1A, 8));
         img.setClipToOutline(true);
-        Images.near(img, x.art(), w);
+        Images.near(img, Images.small(x.art()), w);
         cell.addView(img, new LinearLayout.LayoutParams(w, w * 3 / 2));
         TextView t = Ui.line(a, 13, 500, Ui.WHITE);
         t.setText(x.title);
@@ -184,9 +213,10 @@ public final class Details {
         row.addView(cell, cl);
         cell.setOnClickListener(v -> {
             App.prefs().addInterest(x.id);
+            com.mancat.app.Signals.alike(s.id, x.id);
             SeriesActivity.PREVIEW.put(x.id, x);
             SeriesActivity.open(a, x.id);
         });
-        HoldCard.attach(a, cell, img, x, s);
+        SeriesActivity.warmOn(cell, x.id);
     }
 }

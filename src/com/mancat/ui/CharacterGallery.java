@@ -69,7 +69,10 @@ final class CharacterGallery {
         Object[] hit = READY.get(k);
         if (hit != null) return hit;
         try {
-            String tag = Booru.tag(who.character, titles);
+            List<String> names = new java.util.ArrayList<>();
+            names.add(who.character);
+            names.addAll(who.characterAlt);
+            String tag = Booru.tag(names, titles);
             List<Booru.Pic> first = tag == null ? null : Booru.pictures(tag, 0);
             Object[] r = new Object[]{first == null || first.isEmpty() ? null : tag, first};
             READY.put(k, r);
@@ -83,7 +86,14 @@ final class CharacterGallery {
         void on(CharacterGallery g);
     }
 
+    private static int asked;
+
+    boolean shown() {
+        return sheet != null;
+    }
+
     static void open(SeriesActivity a, FrameLayout root, Show.Cast who, Show show, Opened done) {
+        int mine = ++asked;
         List<String> titles = titles(show);
         Object[] r = READY.get(key(who, titles));
         if (r != null) {
@@ -91,10 +101,16 @@ final class CharacterGallery {
             return;
         }
         TAP.execute(() -> {
-            Object[] got = resolve(who, titles);
+            Object[] got;
+            Booru.urgent(true);
+            try {
+                got = resolve(who, titles);
+            } finally {
+                Booru.urgent(false);
+            }
             if (got == null || got[0] == null) return;
             a.runOnUiThread(() -> {
-                if (!a.isFinishing()) done.on(start(a, root, who, titles, got));
+                if (!a.isFinishing() && mine == asked) done.on(start(a, root, who, titles, got));
             });
         });
     }
@@ -209,6 +225,8 @@ final class CharacterGallery {
                 v.setBackground(Ui.round(a, 0x1FFFFFFF, 6));
                 v.setClipToOutline(true);
                 v.setLayoutParams(new AbsListView.LayoutParams(-1, cell * 4 / 3));
+                v.animate().cancel();
+                v.setAlpha(1f);
                 Images.load(v, pics.get(i).thumb, THUMB);
                 return v;
             }
@@ -251,6 +269,7 @@ final class CharacterGallery {
         WORK.execute(() -> {
             List<Booru.Pic> got = null;
             boolean end = false;
+            Booru.urgent(true);
             try {
                 if (tag == null) tag = Booru.tag(who.character, titles);
                 if (tag == null) end = true;
@@ -260,6 +279,8 @@ final class CharacterGallery {
                 }
             } catch (Exception e) {
                 end = pics.isEmpty();
+            } finally {
+                Booru.urgent(false);
             }
             List<Booru.Pic> add = got;
             boolean last = end;

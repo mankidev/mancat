@@ -139,12 +139,6 @@ public final class History {
         persist();
     }
 
-    public static synchronized void clear() {
-        items.clear();
-        version++;
-        persist();
-    }
-
     public static synchronized Item of(int show) {
         if (!on()) return null;
         for (Item i : items) if (i.show == show && !i.quiet) return i;

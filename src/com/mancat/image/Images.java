@@ -114,13 +114,6 @@ public final class Images {
         WIDEST.clear();
     }
 
-    public static boolean cached(String url, int maxWidth) {
-        if (url == null) return true;
-        if (memory.get(url + "#" + maxWidth) != null) return true;
-        Bitmap w = wider(url, maxWidth);
-        return w != null && w.getWidth() >= maxWidth;
-    }
-
     public static void near(ImageView view, String url, int maxWidth) {
         if (url == null || memory.get(url + "#" + maxWidth) != null) {
             load(view, url, maxWidth);
@@ -198,12 +191,13 @@ public final class Images {
             if (done != null) done.loaded(hit);
             return;
         }
-        if (wider != null) view.setImageBitmap(wider);
+        Bitmap first = wider != null ? wider : stand(url);
+        if (first != null) view.setImageBitmap(first);
         else view.setImageDrawable(null);
-        boolean onDisk = wider == null && stored(url);
+        boolean onDisk = first == null && stored(url);
         Runnable task = () -> {
             if (!key.equals(view.getTag())) return;
-            boolean shown = wider != null;
+            boolean shown = first != null;
             if (!shown && !onDisk) {
                 Bitmap small = thumb(url);
                 if (small != null) {
@@ -260,7 +254,9 @@ public final class Images {
             Bitmap lb = low == null ? null : memory.get(low + "#342");
             if (lb == null && low != null) lb = wider(low, 1);
             if (lb == null) lb = wider(url, 1);
+            if (lb == null) lb = stand(url);
             if (lb == null) lb = thumb(url);
+            if (lb == null && lite(url) != null) lb = thumb(lite(url));
             if (lb == null && low != null) lb = thumb(low);
             if (lb != null) view.setImageBitmap(lb);
         }
@@ -437,6 +433,13 @@ public final class Images {
         return b;
     }
 
+    private static Bitmap stand(String url) {
+        String l = url == null ? null : lite(url);
+        if (l == null || l.equals(url)) return null;
+        Integer w = WIDEST.get(l);
+        return w == null ? null : memory.get(l + "#" + w);
+    }
+
     private static Bitmap wider(String url, int maxWidth) {
         Integer w = WIDEST.get(url);
         if (w == null || w == maxWidth) return null;
@@ -493,10 +496,6 @@ public final class Images {
 
     private static final java.util.Map<String, String> FALLBACK = new java.util.concurrent.ConcurrentHashMap<>();
 
-    public static void fallback(String url, String alt) {
-        if (url != null && alt != null && !url.equals(alt)) FALLBACK.put(url, alt);
-    }
-
     private static Bitmap fetch(String url, int maxWidth) {
         Bitmap b = fetchOnce(url, maxWidth);
         if (b != null) return b;
@@ -520,7 +519,7 @@ public final class Images {
             }
             File f = new File(dir, hash(url));
             if (!f.exists()) {
-                String lite = com.mancat.app.Data.saving() ? lite(url) : null;
+                String lite = com.mancat.app.Data.light() ? lite(url) : null;
                 if (lite != null) {
                     File small = new File(dir, hash(lite));
                     if (small.exists() || download(lite, small)) f = small;
@@ -535,6 +534,14 @@ public final class Images {
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    public static String small(String url) {
+        if (url == null) return null;
+        String l = lite(url);
+        if (l == null) return url;
+        if (dir != null && new File(dir, hash(url)).exists()) return url;
+        return l;
     }
 
     private static String lite(String url) {
@@ -568,69 +575,6 @@ public final class Images {
         if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E') return true;
         if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return true;
         return b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p';
-    }
-
-    public static void keep(String url) {
-        if (url == null || pinned == null) return;
-        File f = new File(pinned, hash(url));
-        if (f.exists()) return;
-        PIN.execute(() -> pin(url));
-    }
-
-    private static File pin(String url) {
-        File f = new File(pinned, hash(url));
-        if (f.exists()) return f;
-        try {
-            byte[] raw = Http.get(url);
-            if (!picture(raw)) return null;
-            File tmp = new File(pinned, f.getName() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(raw);
-            }
-            return tmp.renameTo(f) ? f : null;
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    public static void logo(ImageView view, String url, int size, Done done) {
-        String key = url == null ? null : "logo:" + url + "#" + size;
-        view.setTag(key);
-        if (url == null) return;
-        Bitmap hit = memory.get(key);
-        if (hit == null) {
-            File f = new File(pinned, hash(url));
-            if (f.exists()) {
-                hit = decode(f, size);
-                if (hit != null) memory.put(key, hit);
-            }
-        }
-        if (hit != null) {
-            view.setImageBitmap(hit);
-            if (done != null) done.loaded(hit);
-            return;
-        }
-        PIN.execute(() -> {
-            File f = pin(url);
-            Bitmap b = f == null ? null : decode(f, size);
-            if (b == null) return;
-            memory.put(key, b);
-            MAIN.post(() -> {
-                if (!key.equals(view.getTag())) return;
-                view.setImageBitmap(b);
-                if (done != null) done.loaded(b);
-            });
-        });
-    }
-
-    private static Bitmap decode(File f, int maxWidth) {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(f.getPath(), bounds);
-        BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = 1;
-        while (bounds.outWidth / (opts.inSampleSize * 2) >= maxWidth) opts.inSampleSize *= 2;
-        return BitmapFactory.decodeFile(f.getPath(), opts);
     }
 
     private static Bitmap thumb(String url) {

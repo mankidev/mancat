@@ -42,7 +42,6 @@ public class GalleryFoxSource extends BaseSource {
         return listing(info.baseUrl + "/search/?q=" + Http.urlEncode(q) + "&sort=popular&page=" + page);
     }
 
-    @Override
     public MangaPage latest(int page) throws IOException {
         return listing(page <= 1 ? info.baseUrl + "/" : info.baseUrl + "/page/" + page + "/");
     }
@@ -143,6 +142,14 @@ public class GalleryFoxSource extends BaseSource {
         for (Map.Entry<Integer, String> e : ext.entrySet()) out.add(host.group(1) + e.getKey() + "." + e.getValue());
         if (out.isEmpty()) throw new IOException("no pages");
         return out;
+    }
+
+    private static final Pattern PAGE_FILE = Pattern.compile("^(https?://[^?#]+/)(\\d+)\\.(jpg|jpeg|png|webp|gif|bmp)$");
+
+    @Override
+    public String previewUrl(String pageUrl) {
+        Matcher m = pageUrl == null ? null : PAGE_FILE.matcher(pageUrl);
+        return m != null && m.matches() ? m.group(1) + m.group(2) + "t." + m.group(3) : pageUrl;
     }
 
     private static String kind(String code) {

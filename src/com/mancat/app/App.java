@@ -14,6 +14,20 @@ public final class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        try {
+            getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(android.net.Network n) {
+                    com.mancat.local.Catalog.networkChanged();
+                }
+
+                @Override
+                public void onLost(android.net.Network n) {
+                    com.mancat.local.Catalog.networkChanged();
+                }
+            });
+        } catch (RuntimeException ignored) {
+        }
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             crash(t, e);
@@ -22,7 +36,8 @@ public final class App extends Application {
         instance = this;
         prefs = new Prefs(this);
         AppLog.install(this);
-        com.mancat.reader.Trace.on = prefs.dev();
+        com.mancat.reader.Trace.on = prefs.dev() && prefs.logRec();
+        com.mancat.local.Trace.enable(prefs.dev() && prefs.logRec());
         api = new Api(prefs);
         L.init(this);
         Library.init(this, prefs);

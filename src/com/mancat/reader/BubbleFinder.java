@@ -34,14 +34,6 @@ public final class BubbleFinder {
         }
     }
 
-    public static Rect bubbleBox(Tiles t, int px, int py) {
-        try {
-            return bubble(t, new Bitmap[t.parts.size()], px, py);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
     static Region find(Tiles t, int px, int py) {
         Bitmap[] soft = new Bitmap[t.parts.size()];
         Rect bubble = bubble(t, soft, px, py);
@@ -232,6 +224,33 @@ public final class BubbleFinder {
         }
         if (from < 0 || to - from < h * 1.2f) return -1;
         return (from + to) / 2;
+    }
+
+    static int gap(java.util.List<java.util.List<Rect>> rows, java.util.function.BiPredicate<Rect, Rect> wall) {
+        java.util.List<Integer> hs = new java.util.ArrayList<>();
+        for (java.util.List<Rect> r : rows) for (Rect e : r) hs.add(e.height());
+        if (hs.size() < 2) return -1;
+        java.util.Collections.sort(hs);
+        int h = Math.max(1, hs.get(hs.size() / 2));
+        int best = -1;
+        int widest = 0;
+        for (java.util.List<Rect> r : rows) {
+            java.util.List<Rect> row = new java.util.ArrayList<>(r);
+            row.sort((p, q) -> Integer.compare(p.left, q.left));
+            for (int i = 1; i < row.size(); i++) {
+                int g = row.get(i).left - row.get(i - 1).right;
+                int ha = row.get(i - 1).height();
+                int hb = row.get(i).height();
+                boolean sized = Math.max(ha, hb) >= Math.min(ha, hb) * 1.6f && g >= Math.min(ha, hb) * 0.6f;
+                if (g > widest && (g >= h * 1.5f || sized || g >= 3 && wall != null && wall.test(row.get(i - 1), row.get(i)))) {
+                    widest = g;
+                    best = (row.get(i).left + row.get(i - 1).right) / 2;
+                }
+            }
+        }
+        if (best < 0) return -1;
+        for (java.util.List<Rect> r : rows) for (Rect e : r) if (e.left < best && e.right > best) return -1;
+        return best;
     }
 
     private static boolean centered(java.util.List<java.util.List<Rect>> rows, int x, boolean left, int h) {

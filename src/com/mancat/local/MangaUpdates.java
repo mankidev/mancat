@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 final class MangaUpdates {
@@ -42,6 +43,81 @@ final class MangaUpdates {
         return out;
     }
 
+    static JsonObject category(Store store, List<String> cats, List<String> genres, String type, int page, boolean mature) throws IOException {
+        return category(store, cats, genres, type, page, mature, false);
+    }
+
+    static final List<String> QUEER = Arrays.asList("Yaoi", "Shounen Ai", "Yuri", "Shoujo Ai");
+
+    static String queerSide(JsonObject series) {
+        boolean bl = false;
+        for (Object o : J.a(series, "genres")) {
+            String g = J.s(o, "genre");
+            if ("Yuri".equals(g) || "Shoujo Ai".equals(g)) return "GL";
+            if ("Yaoi".equals(g) || "Shounen Ai".equals(g)) bl = true;
+        }
+        return bl ? "BL" : null;
+    }
+
+    static boolean queer(JsonObject series) {
+        for (Object o : J.a(series, "genres")) if (QUEER.contains(J.s(o, "genre"))) return true;
+        return false;
+    }
+
+    static JsonObject category(Store store, List<String> cats, List<String> genres, String type, int page, boolean mature, boolean straight) throws IOException {
+        String key = "mucat3:" + mature + ":" + straight + ":" + page + ":" + cats + genres + type;
+        Object hit = store.get(key, 3 * 86400);
+        if (hit instanceof JsonObject) return (JsonObject) hit;
+        JsonArray c = new JsonArray();
+        c.addAll(cats);
+        JsonObject body = J.obj("category", c, "page", page, "perpage", 50, "orderby", "rating");
+        if (!genres.isEmpty()) {
+            JsonArray g = new JsonArray();
+            g.addAll(genres);
+            body.put("genre", g);
+        }
+        if (type != null) {
+            JsonArray t = new JsonArray();
+            t.add(type);
+            body.put("type", t);
+        }
+        JsonArray ex = new JsonArray();
+        ex.addAll(mature ? Arrays.asList("Adult", "Hentai") : Arrays.asList("Adult", "Hentai", "Smut"));
+        if (straight) ex.addAll(QUEER);
+        body.put("exclude_genre", ex);
+        JsonArray out = new JsonArray();
+        JsonArray res = J.a(call(API + "/series/search", body), "results");
+        for (Object o : res) {
+            JsonObject rec = J.o(o, "record");
+            if (rec == null || novel(rec) || country(rec) == null || J.n(rec, "series_id") == null) continue;
+            out.add(rec);
+        }
+        JsonObject r = J.obj("rows", out, "next", res.size() >= 50);
+        store.put(key, r);
+        return r;
+    }
+
+    static int score(JsonObject series, Object cat) {
+        int plus = J.i(cat, "votes_plus", J.i(cat, "votes", 0));
+        int minus = J.i(cat, "votes_minus", 0);
+        if (plus != 0 || minus != 0) return plus - minus;
+        for (Object o : J.a(series, "categories")) if (J.i(o, "votes_plus", J.i(o, "votes", 0)) != 0 || J.i(o, "votes_minus", 0) != 0) return 0;
+        return 1;
+    }
+
+        static List<String> voted(JsonObject series, int least) {
+        List<JsonObject> all = new java.util.ArrayList<>();
+        for (Object o : J.a(series, "categories")) {
+            if (!(o instanceof JsonObject) || J.s(o, "category") == null) continue;
+            int score = score(series, o);
+            if (score >= least) all.add(J.obj("n", J.s(o, "category"), "s", score));
+        }
+        all.sort((a, b) -> b.getInt("s") != a.getInt("s") ? b.getInt("s") - a.getInt("s") : a.getString("n").compareToIgnoreCase(b.getString("n")));
+        List<String> out = new java.util.ArrayList<>();
+        for (JsonObject o : all) out.add(o.getString("n"));
+        return out;
+    }
+
     static JsonObject series(Store store, long id) throws IOException {
         String key = "mu1:" + id;
         Object hit = store.get(key, 24 * 3600);
@@ -54,6 +130,23 @@ final class MangaUpdates {
         }
         store.put(key, r);
         return (JsonObject) r;
+    }
+
+    static double close(String a, String b) {
+        Set<String> x = words(a);
+        Set<String> y = words(b);
+        if (x.size() < 10 || y.size() < 10) return 0;
+        int same = 0;
+        for (String w : x) if (y.contains(w)) same++;
+        return 2.0 * same / (x.size() + y.size());
+    }
+
+    private static Set<String> words(String s) {
+        Set<String> out = new HashSet<>();
+        if (s == null) return out;
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKD).toLowerCase(java.util.Locale.ROOT);
+        for (String w : n.split("[^\\p{L}\\p{N}]+")) if (w.length() > 1) out.add(w);
+        return out;
     }
 
     static String key(String s) {

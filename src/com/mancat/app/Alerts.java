@@ -39,23 +39,6 @@ public final class Alerts {
         return sp(c).getBoolean("all", true);
     }
 
-    public static void setEnabled(Context c, boolean on) {
-        sp(c).edit().putBoolean("all", on).apply();
-        schedule(c);
-    }
-
-    public static boolean watching(Context c, int id) {
-        return sp(c).getBoolean("s" + id, false);
-    }
-
-    public static void setWatching(Context c, Show s, boolean on) {
-        SharedPreferences.Editor e = sp(c).edit();
-        if (on) e.putBoolean("s" + s.id, true).putInt("seen" + s.id, released(s));
-        else e.remove("s" + s.id).remove("seen" + s.id);
-        e.apply();
-        schedule(c);
-    }
-
     static int released(Show s) {
         int n = s.aired;
         if (s.nextEpisode > 0 && s.nextAiringAt > 0 && System.currentTimeMillis() >= s.nextAiringAt * 1000 + SOURCE_DELAY_MS) n = Math.max(n, s.nextEpisode);

@@ -1,7 +1,6 @@
 package com.mancat.engine.theme;
 
 import com.mancat.engine.html.Element;
-import com.mancat.engine.html.HtmlParser;
 import com.mancat.engine.net.Base64Util;
 import com.mancat.engine.net.Http;
 import com.mancat.engine.net.Json;
@@ -70,13 +69,6 @@ public class MadaraSource extends BaseSource {
     public MangaPage popular(int page) throws IOException {
         if (useLoadMore()) return loadMore(page, true);
         String url = info.baseUrl + "/" + mangaSubString() + "/" + pagePath(page) + "?m_orderby=views";
-        return listing(fetchDoc(url), popularSelector());
-    }
-
-    @Override
-    public MangaPage latest(int page) throws IOException {
-        if (useLoadMore()) return loadMore(page, false);
-        String url = info.baseUrl + "/" + mangaSubString() + "/" + pagePath(page) + "?m_orderby=latest";
         return listing(fetchDoc(url), popularSelector());
     }
 

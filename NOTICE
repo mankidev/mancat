@@ -9,7 +9,7 @@ Firebase components, encoders and annotations, Apache-2.0, https://github.com/fi
 Lucide icons, ISC, https://lucide.dev
 SCOWL word list 2020.12.07 (assets/words.gz), Copyright 2000-2018 Kevin Atkinson, permissive license, http://wordlist.aspell.net
 
-Fonts in assets/fonts, SIL Open Font License 1.1: Anton, Barlow Condensed, Big Shoulders, Comic Neue, Comic Relief, Itim, Mali, Oranienbaum, Pangolin, Sriracha.
+Bubble fonts are not part of this repository. The app downloads them from https://github.com/tankobon-sources/fonts, where each font's license is listed: Anton, Barlow Condensed, Big Shoulders, Comic Neue, Noto Sans, Oranienbaum and Sriracha under the SIL Open Font License 1.1, and Mancat Lettering, whose digits, X and Z come from Anime Ace 2.0 BB, Copyright 2006 Nate Piekos, Blambot, freeware for independent comic and non-profit use.
 
 The Google ML Kit and Play services libraries are not part of this repository. tools/fetch-libs.sh downloads them from Google's Maven repository at build time.
 

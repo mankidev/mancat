@@ -45,6 +45,35 @@ public final class MangaDex {
         return hit instanceof com.grack.nanojson.JsonArray ? (com.grack.nanojson.JsonArray) hit : new com.grack.nanojson.JsonArray();
     }
 
+    static String twin(List<String> titles, String mu) throws IOException {
+        java.util.Set<String> want = new java.util.HashSet<>();
+        for (String t : titles) if (t != null && !flat(t).isEmpty()) want.add(flat(t));
+        for (String t : titles.subList(0, Math.min(2, titles.size()))) {
+            if (t == null || t.trim().isEmpty()) continue;
+            String url = API + "/manga?limit=10&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&title="
+                    + java.net.URLEncoder.encode(t, "UTF-8");
+            Object r;
+            try {
+                r = com.grack.nanojson.JsonParser.any().from(new String(Net.raw(url, null, HEADERS, 4, 2), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (com.grack.nanojson.JsonParserException e) {
+                throw new IOException(e);
+            }
+            for (Object o : J.a(r, "data")) {
+                JsonObject a = J.o(o, "attributes");
+                if (mu != null && mu.equals(J.s(J.o(a, "links"), "mu"))) return J.s(o, "id");
+            }
+            for (Object o : J.a(r, "data")) {
+                JsonObject a = J.o(o, "attributes");
+                boolean hit = false;
+                JsonObject main = J.o(a, "title");
+                if (main != null) for (Object v : main.values()) if (want.contains(flat(String.valueOf(v)))) hit = true;
+                for (Object alt : J.a(a, "altTitles")) if (alt instanceof JsonObject) for (Object v : ((JsonObject) alt).values()) if (want.contains(flat(String.valueOf(v)))) hit = true;
+                if (hit) return J.s(o, "id");
+            }
+        }
+        return null;
+    }
+
     private static String find(int anilist, String title) throws IOException {
         String url = API + "/manga?limit=10&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&title="
                 + java.net.URLEncoder.encode(title, "UTF-8");
@@ -208,44 +237,6 @@ public final class MangaDex {
 
     static final java.util.Set<String> MINOR_TAGS = new java.util.HashSet<>(java.util.Arrays.asList(
             "2d1f5d56-a1e5-4d0d-a961-2193588b08ec", "ddefd648-5140-4e5f-ba18-4eca4071d19b"));
-
-    static com.grack.nanojson.JsonArray adultLike(Store store, Object seed) throws IOException {
-        List<String> tags = new java.util.ArrayList<>();
-        for (Object t : J.a(J.o(seed, "attributes"), "tags")) {
-            String tid = J.s(t, "id");
-            String group = J.s(J.o(t, "attributes"), "group");
-            if (tid == null || MINOR_TAGS.contains(tid) || "format".equals(group)) continue;
-            tags.add(tid);
-        }
-        com.grack.nanojson.JsonArray out = new com.grack.nanojson.JsonArray();
-        if (tags.isEmpty()) return out;
-        String key = "mdadult1:" + J.s(seed, "id");
-        Object hit = store.get(key, 3L * 86400);
-        if (hit instanceof com.grack.nanojson.JsonArray) return (com.grack.nanojson.JsonArray) hit;
-        StringBuilder url = new StringBuilder(API + "/manga?excludedTags[]=5920b825-4181-4a17-beeb-9918b0ff7a30&limit=60&includes[]=cover_art&contentRating[]=pornographic&contentRating[]=erotica"
-                + "&order[followedCount]=desc&includedTagsMode=OR");
-        for (String t : tags.subList(0, Math.min(6, tags.size()))) url.append("&includedTags[]=").append(t);
-        for (String t : MINOR_TAGS) url.append("&excludedTags[]=").append(t);
-        java.util.Set<String> want = new java.util.HashSet<>(tags);
-        List<Object[]> ranked = new java.util.ArrayList<>();
-        for (Object o : J.a(get(url.toString()), "data")) {
-            if (J.s(o, "id") == null || J.s(o, "id").equals(J.s(seed, "id"))) continue;
-            boolean minor = false;
-            int shared = 0;
-            for (Object t : J.a(J.o(o, "attributes"), "tags")) {
-                String tid = J.s(t, "id");
-                if (MINOR_TAGS.contains(tid)) minor = true;
-                if (want.contains(tid)) shared++;
-            }
-            if (minor) continue;
-            store.put("mdm1:" + J.s(o, "id"), o);
-            ranked.add(new Object[]{o, shared});
-        }
-        ranked.sort((x, y) -> (Integer) y[1] - (Integer) x[1]);
-        for (Object[] r : ranked) if (out.size() < 20) out.add(r[0]);
-        store.put(key, out);
-        return out;
-    }
 
     private static Object get(String url) throws IOException {
         try {

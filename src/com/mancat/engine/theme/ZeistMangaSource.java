@@ -70,11 +70,6 @@ public class ZeistMangaSource extends BaseSource {
     }
 
     @Override
-    public MangaPage latest(int page) throws IOException {
-        return feedListing(feedUrl(mangaCategory()) + "&orderby=published", page);
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         String url = feedUrl(mangaCategory());
         if (!query.isEmpty()) {

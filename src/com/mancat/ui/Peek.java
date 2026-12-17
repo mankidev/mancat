@@ -179,7 +179,6 @@ final class Peek {
             placed = true;
             box.setVisibility(View.VISIBLE);
             warm(list.get(0));
-            if (show.mature && !open) toggle();
         }
         if (more != null) more.setText(com.mancat.app.L.f("Chapter %s", list.get(opened).key));
         else if (opened > 0 && opened < list.size()) addMore();
@@ -239,7 +238,7 @@ final class Peek {
         when(p, () -> {
             if (p.found == null) return;
             int most = com.mancat.app.Data.saving() ? 2 : PREFETCH;
-            for (int k = 0; k < Math.min(most, p.found.urls.size()); k++) fetch(p.found.src, p.found.urls.get(k));
+            for (int k = 0; k < Math.min(most, p.found.urls.size()); k++) fetch(p.found.src, p.found.src.previewUrl(p.found.urls.get(k)));
         });
     }
 
@@ -348,7 +347,10 @@ final class Peek {
     }
 
     private void thumb(ImageView v, MangaSource src, String url) {
-        fetch(src, url).thenAcceptAsync(bytes -> {
+        String small = src.previewUrl(url);
+        CompletableFuture<byte[]> got = small.equals(url) ? fetch(src, url)
+                : fetch(src, small).thenCompose(b -> b != null ? CompletableFuture.completedFuture(b) : fetch(src, url));
+        got.thenAcceptAsync(bytes -> {
             if (bytes == null) return;
             BitmapFactory.Options bo = new BitmapFactory.Options();
             bo.inJustDecodeBounds = true;

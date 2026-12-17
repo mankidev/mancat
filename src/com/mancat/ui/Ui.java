@@ -5,14 +5,12 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -62,14 +60,6 @@ public final class Ui {
         return g;
     }
 
-    public static GradientDrawable outline(Context c, int color, float stroke, float radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.TRANSPARENT);
-        g.setStroke(dp(c, stroke), color);
-        g.setCornerRadius(dp(c, radius));
-        return g;
-    }
-
     public static void fadeIn(android.view.ViewGroup g) {
         android.animation.LayoutTransition t = new android.animation.LayoutTransition();
         t.disableTransitionType(android.animation.LayoutTransition.CHANGE_APPEARING);
@@ -98,23 +88,6 @@ public final class Ui {
         v.setImageTintList(ColorStateList.valueOf(color));
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         return v;
-    }
-
-    public static LinearLayout chip(Context c, String label, int iconRes) {
-        LinearLayout l = new LinearLayout(c);
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(dp(c, 8), 0, dp(c, 8), 0);
-        l.setBackground(iconRes != 0 ? outline(c, 0x70FFFFFF, 1, 6) : round(c, 0x1EFFFFFF, 6));
-        if (iconRes != 0) {
-            ImageView i = icon(c, iconRes, 16, 0xE6FFFFFF);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) i.getLayoutParams();
-            lp.setMarginEnd(dp(c, 6));
-            l.addView(i);
-        }
-        l.addView(text(c, 12, 500, 0xF0FFFFFF));
-        ((TextView) l.getChildAt(l.getChildCount() - 1)).setText(label);
-        l.setMinimumHeight(dp(c, 24));
-        return l;
     }
 
     public static void like(Button b, java.util.function.IntSupplier id) {
@@ -195,13 +168,6 @@ public final class Ui {
 
         public void beat() {
             beat = true;
-        }
-
-        public void bare() {
-            bare = true;
-            setPadding(dp(getContext(), 6), 0, dp(getContext(), 6), 0);
-            label.setPadding(0, 0, dp(getContext(), 2), 0);
-            paint(hasFocus());
         }
 
         public Button(Context c, String text, int iconRes, boolean primary, boolean tv) {
@@ -333,53 +299,6 @@ public final class Ui {
             icon.setImageTintList(ColorStateList.valueOf(fg));
             label.setTextColor(fg);
             if (tv) animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f).setDuration(140).start();
-        }
-    }
-
-    public static final class Ring extends FrameLayout {
-        private final float scale;
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF box = new android.graphics.RectF();
-        private final float radius;
-        private boolean on;
-        private boolean bare;
-
-        public void bare() {
-            bare = true;
-            invalidate();
-        }
-
-        public Ring(Context c, View content, float radius, float scale) {
-            super(c);
-            this.scale = scale;
-            setFocusable(true);
-            setClickable(true);
-            setClipChildren(false);
-            setClipToPadding(false);
-            setWillNotDraw(false);
-            int pad = dp(c, 5);
-            this.radius = dp(c, radius + 5);
-            setPadding(pad, pad, pad, pad);
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(c, 2.5f));
-            paint.setColor(WHITE);
-            addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        }
-
-        @Override
-        protected void dispatchDraw(android.graphics.Canvas canvas) {
-            super.dispatchDraw(canvas);
-            if (!on || bare) return;
-            float h = paint.getStrokeWidth() / 2f;
-            box.set(h, h, getWidth() - h, getHeight() - h);
-            canvas.drawRoundRect(box, radius - h, radius - h, paint);
-        }
-
-        public void setSelectedRing(boolean on) {
-            this.on = on;
-            invalidate();
-            animate().scaleX(on ? scale : 1f).scaleY(on ? scale : 1f).setDuration(bare ? 260 : 160)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start();
         }
     }
 

@@ -24,7 +24,6 @@ public class Manga {
     public long updatedAt;
 
     public int views;
-    public int comments;
 
     public enum Status {
         UNKNOWN, ONGOING, COMPLETED, HIATUS, CANCELLED;
@@ -44,10 +43,6 @@ public class Manga {
         }
     }
 
-    public String key() {
-        return sourceId + "|" + url;
-    }
-
     public void copyDetailsFrom(Manga other) {
         if (!other.title.isEmpty()) title = other.title;
         if (!other.thumbnailUrl.isEmpty()) thumbnailUrl = other.thumbnailUrl;
@@ -63,7 +58,6 @@ public class Manga {
         copy(other.parodies, parodies);
         if (other.status != Status.UNKNOWN) status = other.status;
         if (other.views > 0) views = other.views;
-        if (other.comments > 0) comments = other.comments;
         detailsLoaded = true;
     }
 

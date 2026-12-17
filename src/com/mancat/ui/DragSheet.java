@@ -3,14 +3,13 @@ package com.mancat.ui;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.GridView;
 import android.widget.LinearLayout;
 
 final class DragSheet extends LinearLayout {
     final int slop;
     final int full;
     final float half;
-    GridView grid;
+    View grid;
     float downY;
     float startT;
     float lastY;

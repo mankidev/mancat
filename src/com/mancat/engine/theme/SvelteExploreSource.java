@@ -8,7 +8,6 @@ import com.mancat.engine.source.SourceInfo;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -37,11 +36,6 @@ public class SvelteExploreSource extends BaseSource {
         return ranked(info.cfg("popularPeriod", "tumzamanlar"), page);
     }
 
-    @Override
-    public MangaPage featured() throws IOException {
-        return ranked(info.cfg("featuredPeriod", "gun"), 1);
-    }
-
     private MangaPage ranked(String period, int page) throws IOException {
         String url = info.baseUrl + "/populer/__data.json?zaman=" + period + "&sayfa=" + page;
         Svelte s = Svelte.of(fetchString(url));
@@ -50,22 +44,10 @@ public class SvelteExploreSource extends BaseSource {
     }
 
     @Override
-    public MangaPage latest(int page) throws IOException {
-        return discover(page, "", Collections.<String>emptyList());
-    }
-
-    @Override
     public MangaPage search(String query, int page) throws IOException {
         return discover(page, query, Collections.<String>emptyList());
     }
 
-    @Override
-    public List<String> categories() {
-        String raw = info.cfg("categories", "");
-        return raw.isEmpty() ? Collections.<String>emptyList() : Arrays.asList(raw.split(","));
-    }
-
-    @Override
     public MangaPage browse(String query, List<String> categories, int page) throws IOException {
         return discover(page, query, categories);
     }
@@ -144,7 +126,6 @@ public class SvelteExploreSource extends BaseSource {
         Manga m = newManga();
         m.url = manga.url;
         m.views = s.integer(entry, "totalViews", 0);
-        m.comments = s.integer(root, "totalCommentsCount", 0);
         m.title = s.string(entry, "title");
         m.thumbnailUrl = imageUrl(s.string(entry, "coverUrl"));
         m.author = s.string(entry, "writerIllustrator");
@@ -199,28 +180,6 @@ public class SvelteExploreSource extends BaseSource {
             lastSeriesUrl = seriesUrl;
         }
         return lastSeriesBody;
-    }
-
-    @Override
-    public List<com.mancat.engine.comments.Comments.Comment> comments(Chapter chapter) throws IOException {
-        Svelte s = Svelte.of(fetchString(dataUrl(chapter.url, "")));
-        Json entry = s.objectOf(s.object(0), "chapter");
-        List<Json> versions = s.arrayOf(entry, "versions");
-        List<com.mancat.engine.comments.Comments.Comment> out = new ArrayList<com.mancat.engine.comments.Comments.Comment>();
-        String chapterId = s.string(entry, "_id");
-        if (versions.isEmpty() || chapterId.isEmpty()) return out;
-        String versionId = s.string(s.item(versions.get(0)), "_id");
-        String url = info.baseUrl + "/api/getChapterComments?chapterId=" + Http.urlEncode(chapterId)
-            + "&versionId=" + Http.urlEncode(versionId) + "&sort=newest";
-        Json root = Json.parse(fetchString(url));
-        for (Json j : root.get("comments").array()) {
-            com.mancat.engine.comments.Comments.Comment c = new com.mancat.engine.comments.Comments.Comment();
-            c.author = j.path("user", "username").str("");
-            c.date = com.mancat.engine.comments.Comments.isoDate(j.get("createdAt").str(""));
-            c.text = j.get("text").str("").trim();
-            if (!c.text.isEmpty()) out.add(c);
-        }
-        return out;
     }
 
     @Override

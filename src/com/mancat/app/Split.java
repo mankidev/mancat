@@ -23,6 +23,7 @@ public final class Split {
     private static final Map<String, Integer> STRIKES = new ConcurrentHashMap<>();
     private static final Map<String, Integer> STYLE = new ConcurrentHashMap<>();
     private static final java.util.Set<String> DNS_BLOCKED = ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<String> LEARNED = ConcurrentHashMap.newKeySet();
     private static final int STYLES = 3;
     private static final Object LOCK = new Object();
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
@@ -37,8 +38,59 @@ public final class Split {
 
     public static Proxy route(String host, String referer) throws IOException {
         if (Sources.lewdHost(host)) throw new IOException("blocked in region");
-        if (host != null && Finder.barredHost(host) && !failed(host)) return proxy();
+        if (host == null || !allowed(host)) return null;
+        if (!failed(host)) return proxy();
+        if (learned(host)) throw new IOException("split cooling down: " + host);
         return null;
+    }
+
+    public static Proxy via(String host) throws IOException {
+        if (host == null || !learned(host)) return null;
+        if (failed(host)) throw new IOException("split cooling down: " + host);
+        return proxy();
+    }
+
+    public static boolean learn(String host, Throwable e) {
+        if (host == null || failed(host) || !com.mancat.engine.net.Http.blocked(e)) return false;
+        loadLearned();
+        if (!LEARNED.add(key(host))) return false;
+        saveLearned();
+        AppLog.add("split: direct connection reset, routing through split: " + host);
+        return true;
+    }
+
+    private static boolean learned(String host) {
+        loadLearned();
+        return LEARNED.contains(key(host));
+    }
+
+    private static boolean allowed(String host) {
+        return Finder.barredHost(host) || learned(host);
+    }
+
+    private static volatile boolean loaded;
+
+    private static android.content.SharedPreferences store() {
+        return App.get().getSharedPreferences("split", android.content.Context.MODE_PRIVATE);
+    }
+
+    private static void loadLearned() {
+        if (loaded) return;
+        synchronized (LEARNED) {
+            if (loaded) return;
+            try {
+                LEARNED.addAll(store().getStringSet("learned", java.util.Collections.emptySet()));
+            } catch (RuntimeException ignored) {
+            }
+            loaded = true;
+        }
+    }
+
+    private static void saveLearned() {
+        try {
+            store().edit().putStringSet("learned", new java.util.HashSet<>(LEARNED)).apply();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     public static boolean failed(String host) {
@@ -130,7 +182,7 @@ public final class Split {
                 plain = b.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
             }
             host = host.toLowerCase(Locale.ROOT);
-            if (!Finder.barredHost(host)) {
+            if (!allowed(host)) {
                 out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
                 return;
             }

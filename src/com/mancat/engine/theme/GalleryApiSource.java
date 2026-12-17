@@ -24,6 +24,8 @@ public class GalleryApiSource extends BaseSource {
     private static final Pattern NEXT = Pattern.compile("[?&](?:amp;)?next=(\\d+)");
     private static final Pattern VIEW = Pattern.compile("href=\"(https?://[^\"]+/s/[0-9a-f]+/(\\d+)-(\\d+))\"");
     private static final Pattern IMG = Pattern.compile("<img id=\"img\" src=\"([^\"]+)\"");
+    private static final Pattern NL = Pattern.compile("nl\\('([^']+)'\\)");
+    private static final Map<String, String> ALT = new java.util.concurrent.ConcurrentHashMap<String, String>();
     private static final Pattern TOTAL = Pattern.compile("of ([\\d,]+) images");
     private final Map<String, String> cursors = new ConcurrentHashMap<String, String>();
     private final Map<String, Manga> meta = new ConcurrentHashMap<String, Manga>();
@@ -40,11 +42,6 @@ public class GalleryApiSource extends BaseSource {
     public MangaPage popular(int page) throws IOException {
         if (page > 1) return new MangaPage(new ArrayList<Manga>(), false);
         return listing(info.baseUrl + "/popular", "\u0000popular", page);
-    }
-
-    @Override
-    public MangaPage latest(int page) throws IOException {
-        return search("", page);
     }
 
     @Override
@@ -247,6 +244,17 @@ public class GalleryApiSource extends BaseSource {
     }
 
     @Override
+    public String alternate(String page) throws IOException {
+        String other = page == null ? null : ALT.remove(page);
+        if (other == null) return null;
+        Matcher m = IMG.matcher(fetchString(other));
+        if (!m.find()) return null;
+        String img = unescape(m.group(1));
+        RESOLVED.put(page, img);
+        return img;
+    }
+
+    @Override
     public String image(String page) throws IOException {
         if (page == null) return null;
         Matcher slot = SLOT.matcher(page);
@@ -257,14 +265,20 @@ public class GalleryApiSource extends BaseSource {
             if (view == null) throw new IOException("no page");
             String img = image(view);
             RESOLVED.put(page, img);
+            String other = ALT.get(view);
+            if (other != null) ALT.put(page, other);
             return img;
         }
         if (!page.contains("/s/")) return page;
         String hit = RESOLVED.get(page);
         if (hit != null) return hit;
-        Matcher m = IMG.matcher(fetchString(page));
+        String html = fetchString(page);
+        Matcher m = IMG.matcher(html);
         if (!m.find()) throw new IOException("no image");
         String img = unescape(m.group(1));
+        Matcher nl = NL.matcher(html);
+        if (ALT.size() > 3000) ALT.clear();
+        if (nl.find()) ALT.put(page, page + (page.contains("?") ? "&" : "?") + "nl=" + nl.group(1));
         if (RESOLVED.size() > 3000) RESOLVED.clear();
         RESOLVED.put(page, img);
         return img;

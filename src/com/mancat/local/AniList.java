@@ -19,7 +19,7 @@ final class AniList {
 
     static final String FIELDS = "id idMal format status chapters volumes isAdult genres countryOfOrigin"
             + " title { romaji english native } synonyms startDate { year month day }"
-            + " coverImage { extraLarge color } bannerImage tags { name rank isMediaSpoiler isGeneralSpoiler isAdult }"
+            + " coverImage { extraLarge color } bannerImage description(asHtml:false) tags { name rank isMediaSpoiler isGeneralSpoiler isAdult }"
             + " relations { edges { relationType node { " + NODE + " } } }";
 
     static final String FORMATS = "format_in:[MANGA,ONE_SHOT],tag_not_in:[\"Boys' Love\"]";
@@ -128,7 +128,7 @@ final class AniList {
             "MILF", "Masochism", "Masturbation", "Mating Press", "Nakadashi", "Netorare", "Netorase", "Netori", "Oyakodon", "Pet Play",
             "Prostitution", "Public Sex", "Rape", "Rimjob", "Sadism", "Scat", "Sex Toys", "Shimaidon", "Sixty-nine", "Squirting",
             "Strap-on", "Sumata", "Swapping", "Sweat", "Tentacles", "Threesome", "Virginity", "Vore", "Voyeur", "Watersports",
-            "Futanari", "Male Pregnancy", "Omegaverse", "Scissoring"));
+            "Futanari", "Male Pregnancy", "Omegaverse", "Scissoring", "Flat Chest", "Zoophilia"));
     private static final Map<String, Integer> SEEN = new HashMap<>();
 
     static {
@@ -219,7 +219,26 @@ final class AniList {
         }
         List<String> out = new ArrayList<>();
         for (JsonObject t : keep) if (out.size() < 16) out.add(t.getString("name"));
+        if (!out.contains(FEMDOM_SAFE) && dominant(m)) out.add(Math.min(out.size(), 3), FEMDOM_SAFE);
         return out;
+    }
+
+    static final String FEMDOM_SAFE = "Female Domination";
+    private static final java.util.regex.Pattern BOSSY = java.util.regex.Pattern.compile(
+            "(?i)\\b(possessive|domineering|bossy|dominan(t|ce)|dominat(e|es|ed|ing)|won'?t let (him|me) go|take responsibility|claim(ed|s)? him|(her|their) (pet|property|toy|plaything)|under her thumb|at (her|their) mercy|wrapped around her finger|push(es|ed)? (him|me) around|(dote|doting) on (him|me) (obsessively|possessively)|lock(s|ed)? (him|me) (up|away)|confine(s|d)? (him|me))\\b");
+
+    static boolean dominant(JsonObject m) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (Object o : J.a(m, "tags")) {
+            if (o instanceof JsonObject) {
+                JsonObject t = (JsonObject) o;
+                if (t.getInt("rank", 100) >= 20 && !t.getBoolean("isMediaSpoiler", false)) names.add(t.getString("name", ""));
+            } else if (o != null) names.add(String.valueOf(o));
+        }
+        for (Object o : J.a(m, "topics")) names.add(String.valueOf(o));
+        if (!names.contains("Male Protagonist") || names.contains("Boys' Love") || !(names.contains("Female Harem") || names.contains("Primarily Female Cast") || names.contains("Yandere"))) return false;
+        String d = J.s(m, "description");
+        return d != null && BOSSY.matcher(d).find();
     }
 
     static final Map<String, String> COUNTRY = new HashMap<>();
@@ -258,6 +277,23 @@ final class AniList {
         return J.oe(query(q, vars), "Page");
     }
 
+    static Map<Integer, JsonArray> findTitles(List<String> titles) throws IOException {
+        Map<Integer, JsonArray> out = new HashMap<>();
+        if (titles.isEmpty()) return out;
+        JsonObject vars = new JsonObject();
+        StringBuilder head = new StringBuilder();
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < titles.size(); i++) {
+            head.append(i == 0 ? "" : ",").append("$t").append(i).append(":String");
+            vars.put("t" + i, titles.get(i));
+            body.append(" a").append(i).append(":Page(perPage:3){media(search:$t").append(i)
+                    .append(",type:MANGA){id title{romaji english native} synonyms}}");
+        }
+        JsonObject data = query("query(" + head + "){" + body + "}", vars);
+        for (int i = 0; i < titles.size(); i++) out.put(i, J.a(J.o(data, "a" + i), "media"));
+        return out;
+    }
+
     static JsonObject browseMany(List<String[]> asks) throws IOException {
         JsonObject vars = new JsonObject();
         StringBuilder head = new StringBuilder();
@@ -282,12 +318,15 @@ final class AniList {
         }
         String filter = adult ? "isAdult:true" : ecchi ? "isAdult:false,genre_not_in:[\"Hentai\"]" : "isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"]";
         StringBuilder args = new StringBuilder("type:MANGA," + filter + "," + (parts.contains(ONE_SHOT) ? ONE_SHOT_FORMATS : FORMATS) + ",sort:" + order);
+        if ("START_DATE_DESC".equals(order)) args.append(",startDate_lesser:").append(new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(new java.util.Date(System.currentTimeMillis() + 86400000L)));
         JsonArray genres = new JsonArray();
         JsonArray tags = new JsonArray();
         String country = null;
+        String status = null;
         for (String p : parts) {
             if (ONE_SHOT.equals(p)) continue;
-            if (COUNTRY.containsKey(p)) country = COUNTRY.get(p);
+            if (p.startsWith("status:")) status = p.substring(7);
+            else if (COUNTRY.containsKey(p)) country = COUNTRY.get(p);
             else if (GENRES.contains(p)) genres.add(p);
             else if (TAGS.containsKey(p)) tags.add(TAGS.get(p)[0]);
             else if (!p.isEmpty()) tags.add(p);
@@ -296,6 +335,11 @@ final class AniList {
             args.append(",search:$q").append(n);
             head.append(",$q").append(n).append(":String");
             vars.put("q" + n, query);
+        }
+        if (status != null) {
+            args.append(",status:$s").append(n);
+            head.append(",$s").append(n).append(":MediaStatus");
+            vars.put("s" + n, status);
         }
         if (country != null) {
             args.append(",countryOfOrigin:$c").append(n);
@@ -317,21 +361,22 @@ final class AniList {
 
     private static String args(String n, String query, String genre, String sort, StringBuilder head, JsonObject vars) {
         String order;
-        if (!query.isEmpty()) order = "POPULARITY_DESC";
+        if (!query.isEmpty() && sort.isEmpty()) order = "POPULARITY_DESC";
         else if ("score".equals(sort)) order = "SCORE_DESC";
         else if ("title".equals(sort)) order = "TITLE_ROMAJI";
         else if ("popular".equals(sort)) order = "POPULARITY_DESC";
         else if ("new".equals(sort)) order = "START_DATE_DESC";
         else order = "TRENDING_DESC";
-        if (genre.contains("|")) return many(n, query, genre, order, head, vars);
+        if (genre.contains("|") || genre.startsWith("status:")) return many(n, query, genre, order, head, vars);
         String filter = "Hentai".equals(genre) || ADULT.contains(genre) ? "isAdult:true" : "Ecchi".equals(genre) ? "isAdult:false,genre_not_in:[\"Hentai\"]" : !query.isEmpty() && genre.isEmpty() ? "" : "isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"]";
         StringBuilder args = new StringBuilder("type:MANGA," + (filter.isEmpty() ? "" : filter + ",") + (ONE_SHOT.equals(genre) ? ONE_SHOT_FORMATS : FORMATS) + ",sort:" + order);
         if (ONE_SHOT.equals(genre)) genre = "";
         if ("new".equals(sort) && query.isEmpty()) {
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT);
             long now = System.currentTimeMillis();
-            args.append(",startDate_greater:").append(f.format(new java.util.Date(now - 365L * 86400000L)))
-                    .append(",startDate_lesser:").append(f.format(new java.util.Date(now + 86400000L))).append(",popularity_greater:300");
+            if (genre.isEmpty()) args.append(",startDate_greater:").append(f.format(new java.util.Date(now - 365L * 86400000L)));
+            args.append(",startDate_lesser:").append(f.format(new java.util.Date(now + 86400000L)));
+            if (genre.isEmpty()) args.append(",popularity_greater:300");
         }
         if (!query.isEmpty()) {
             args.append(",search:$q").append(n);
@@ -397,7 +442,7 @@ final class AniList {
     static JsonObject details(int id) throws IOException {
         String q = "query($id:Int){Media(id:$id,type:MANGA){description(asHtml:false) genres countryOfOrigin averageScore chapters volumes startDate { year month day } endDate { year month day }"
                 + " idMal staff(sort: [RELEVANCE], perPage: 6) { edges { role node { id name { full native } image { large } } } }"
-                + " characters(sort: [ROLE, RELEVANCE], perPage: 18) { edges { role node { name { full native } image { large } } } }"
+                + " characters(sort: [ROLE, RELEVANCE], perPage: 18) { edges { role node { name { full native alternative } image { large } } } }"
                 + " recommendations(sort: [RATING_DESC], perPage: 18) { nodes { rating mediaRecommendation { id idMal type format status chapters volumes isAdult genres countryOfOrigin"
                 + " title { romaji english native } synonyms startDate { year month day } coverImage { extraLarge color } tags { name } } } }}}";
         return J.oe(query(q, J.obj("id", id)), "Media");
@@ -411,16 +456,39 @@ final class AniList {
         return J.a(J.oe(query(q, J.obj("t", t)), "Page"), "media");
     }
 
+    static JsonArray adultGenres(JsonArray genres, String country) throws IOException {
+        JsonArray g = new JsonArray();
+        for (Object x : genres) if (g.size() < 2 && !"Hentai".equals(x)) g.add(x);
+        JsonObject vars = new JsonObject();
+        StringBuilder head = new StringBuilder();
+        StringBuilder args = new StringBuilder("type:MANGA,isAdult:true," + FORMATS + ",sort:POPULARITY_DESC");
+        if (!g.isEmpty()) {
+            head.append(",$g:[String]");
+            args.append(",genre_in:$g");
+            vars.put("g", g);
+        }
+        if (country != null && !country.isEmpty()) {
+            head.append(",$c:CountryCode");
+            args.append(",countryOfOrigin:$c");
+            vars.put("c", country);
+        }
+        String q = (head.length() > 0 ? "query(" + head.substring(1) + ")" : "query") + "{Page(page:1,perPage:50){media(" + args
+                + "){id idMal type format status chapters volumes isAdult genres countryOfOrigin title { romaji english native } synonyms startDate { year month day } coverImage { extraLarge color } tags { name rank }}}}";
+        return J.a(J.oe(query(q, vars), "Page"), "media");
+    }
+
     static JsonArray alike(JsonArray genres, String country) throws IOException {
         return alike(genres, country, 1);
     }
 
     static JsonArray alike(JsonArray genres, String country, int page) throws IOException {
+        boolean ecchi = genres.contains("Ecchi");
         JsonArray g = new JsonArray();
+        if (ecchi) g.add("Ecchi");
         for (Object x : genres) if (g.size() < 2 && !"Hentai".equals(x) && !"Ecchi".equals(x)) g.add(x);
         JsonObject vars = J.obj("g", g);
         String head = "$g:[String]";
-        String args = "type:MANGA,isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"],genre_in:$g," + FORMATS + ",sort:POPULARITY_DESC";
+        String args = "type:MANGA,isAdult:false,genre_not_in:" + (ecchi ? "[\"Hentai\"]" : "[\"Hentai\",\"Ecchi\"]") + ",genre_in:$g," + FORMATS + ",sort:POPULARITY_DESC";
         if (country != null && !country.isEmpty()) {
             head += ",$c:CountryCode";
             args += ",countryOfOrigin:$c";
@@ -429,11 +497,6 @@ final class AniList {
         String q = "query(" + head + "){Page(page:" + Math.max(1, page) + ",perPage:30){media(" + args + "){id idMal type format status chapters volumes isAdult genres countryOfOrigin"
                 + " title { romaji english native } synonyms startDate { year month day } coverImage { extraLarge color } tags { name }}}}";
         return J.a(J.oe(query(q, vars), "Page"), "media");
-    }
-
-    static JsonArray trending() throws IOException {
-        String q = "query{Page(perPage:30){media(type:MANGA,isAdult:false,genre_not_in:[\"Hentai\",\"Ecchi\"]," + FORMATS + ",sort:TRENDING_DESC){" + FIELDS + "}}}";
-        return J.a(J.o(query(q, new JsonObject()), "Page"), "media");
     }
 
     static JsonArray popular() throws IOException {

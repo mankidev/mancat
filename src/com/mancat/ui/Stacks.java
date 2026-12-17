@@ -63,6 +63,30 @@ final class Stacks {
         box.getViewTreeObserver().addOnPreDrawListener(hold[0]);
     }
 
+    private void keepPlace(int before) {
+        android.widget.ScrollView sv = null;
+        int top = 0;
+        for (View v = box; v != null; ) {
+            android.view.ViewParent p = v.getParent();
+            if (p instanceof android.widget.ScrollView) {
+                sv = (android.widget.ScrollView) p;
+                break;
+            }
+            top += v.getTop();
+            v = p instanceof View ? (View) p : null;
+        }
+        if (sv == null || top >= sv.getScrollY()) return;
+        android.widget.ScrollView scroll = sv;
+        android.view.ViewTreeObserver.OnPreDrawListener[] once = new android.view.ViewTreeObserver.OnPreDrawListener[1];
+        once[0] = () -> {
+            box.getViewTreeObserver().removeOnPreDrawListener(once[0]);
+            int now = box.getVisibility() == View.VISIBLE ? box.getHeight() : 0;
+            if (now != before) scroll.scrollBy(0, now - before);
+            return true;
+        };
+        box.getViewTreeObserver().addOnPreDrawListener(once[0]);
+    }
+
     private static boolean onScreen(View v) {
         if (!v.isAttachedToWindow() || !v.isShown()) return false;
         int[] at = new int[2];
@@ -167,12 +191,22 @@ final class Stacks {
             for (int i = shown; i < total; i++) add(got.get(i), i);
             shown = total;
         });
+        int before = box.getVisibility() == View.VISIBLE ? box.getHeight() : 0;
         box.setVisibility(got.isEmpty() ? View.GONE : View.VISIBLE);
+        keepPlace(before);
+        hs.post(() -> {
+            if (shown >= total || hs.canScrollHorizontally(1)) return;
+            List<String> rest = new java.util.ArrayList<>();
+            for (int i = early; i < total; i++) rest.add(got.get(i).title);
+            warmTitles(rest);
+            for (int i = shown; i < total; i++) add(got.get(i), i);
+            shown = total;
+        });
     }
 
     private static String small(String url, int w) {
         String mal = "https://cdn.myanimelist.net/images/";
-        if (url == null || !url.startsWith(mal) || w >= 225) return url;
+        if (url == null || !url.startsWith(mal) || w >= 110) return url;
         return "https://cdn.myanimelist.net/r/" + w + "x" + (w * 326 / 225) + "/images/" + url.substring(mal.length());
     }
 

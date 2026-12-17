@@ -66,7 +66,7 @@ public final class Sources {
     }
 
     public static List<SourceInfo> all() {
-        if (!Region.home()) return infos;
+        if (!Region.turkey()) return infos;
         List<SourceInfo> out = new ArrayList<>();
         for (SourceInfo s : infos) if (!s.nsfw) out.add(s);
         return out;
@@ -75,7 +75,7 @@ public final class Sources {
     public static MangaSource get(String id) {
         com.mancat.engine.source.Catalog c = catalog;
         if (c == null) return null;
-        if (Region.home()) {
+        if (Region.turkey()) {
             SourceInfo s = c.info(id);
             if (s == null || s.nsfw) return null;
         }
@@ -83,7 +83,7 @@ public final class Sources {
     }
 
     public static boolean lewdHost(String host) {
-        if (host == null || !Region.home()) return false;
+        if (host == null || !Region.turkey()) return false;
         String h = host.toLowerCase(java.util.Locale.ROOT);
         for (SourceInfo s : infos) {
             if (!s.nsfw) continue;
@@ -102,11 +102,6 @@ public final class Sources {
     public static int quality(String id) {
         Integer q = QUALITY.get(id);
         return q == null ? 50 : q;
-    }
-
-    public static String icon(String id) {
-        File png = new File(icons, id + ".png");
-        return png.exists() ? "file:" + png.getPath() : null;
     }
 
     public static String repoUrl(String repo) {

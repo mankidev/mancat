@@ -15,7 +15,6 @@ import android.widget.TextView;
 import com.mancat.R;
 import com.mancat.app.App;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public final class SettingsActivity extends Activity {
@@ -92,35 +91,102 @@ public final class SettingsActivity extends Activity {
                 }));
         list.addView(row(com.mancat.app.L.t("Save data on mobile"),
                 () -> App.prefs().saver(), on -> App.prefs().setSaver(on)));
-        View dev = row(com.mancat.app.L.t("Developer mode"),
-                () -> App.prefs().dev(), on -> {
-                    App.prefs().setDev(on);
-                    com.mancat.app.AppLog.printer(on);
-                    if (logRow != null) list.removeView(logRow);
-                    if (restoreRow != null) list.removeView(restoreRow);
-                    logRow = null;
-                    restoreRow = null;
-                    if (on) {
-                        logRow = saveLogRow();
-                        restoreRow = restoreRow();
-                        list.addView(logRow, list.indexOfChild(devRow) + 1);
-                        list.addView(restoreRow, list.indexOfChild(logRow) + 1);
-                    }
-                });
-        devRow = dev;
-        list.addView(dev);
-        logRow = App.prefs().dev() ? saveLogRow() : null;
-        if (logRow != null) list.addView(logRow);
-        restoreRow = App.prefs().dev() ? restoreRow() : null;
-        if (restoreRow != null) list.addView(restoreRow);
+        if (com.mancat.app.Flavor.DEV) {
+            View dev = row(com.mancat.app.L.t("Developer mode"),
+                    () -> App.prefs().dev(), on -> {
+                        App.prefs().setDev(on);
+                        com.mancat.app.AppLog.printer(com.mancat.app.AppLog.on());
+                        if (recRow != null) list.removeView(recRow);
+                        if (logRow != null) list.removeView(logRow);
+                        if (restoreRow != null) list.removeView(restoreRow);
+                        if (probeRow != null) list.removeView(probeRow);
+                        probeRow = null;
+                        recRow = null;
+                        logRow = null;
+                        restoreRow = null;
+                        if (on) {
+                            recRow = recordRow();
+                            logRow = saveLogRow();
+                            restoreRow = restoreRow();
+                            list.addView(recRow, list.indexOfChild(devRow) + 1);
+                            list.addView(logRow, list.indexOfChild(recRow) + 1);
+                            list.addView(restoreRow, list.indexOfChild(logRow) + 1);
+                            probeRow = probeRow();
+                            list.addView(probeRow, list.indexOfChild(restoreRow) + 1);
+                        }
+                    });
+            devRow = dev;
+            list.addView(dev);
+            recRow = App.prefs().dev() ? recordRow() : null;
+            if (recRow != null) list.addView(recRow);
+            logRow = App.prefs().dev() ? saveLogRow() : null;
+            if (logRow != null) list.addView(logRow);
+            restoreRow = App.prefs().dev() ? restoreRow() : null;
+            if (restoreRow != null) list.addView(restoreRow);
+            probeRow = App.prefs().dev() ? probeRow() : null;
+            if (probeRow != null) list.addView(probeRow);
+        }
         list.addView(cacheRow());
         list.addView(wipeRow());
     }
 
     private View devRow;
+    private View recRow;
     private View logRow;
+
+    private View recordRow() {
+        return row(com.mancat.app.L.t("Record log"),
+                () -> App.prefs().logRec(), on -> {
+                    App.prefs().setLogRec(on);
+                    com.mancat.app.AppLog.printer(com.mancat.app.AppLog.on());
+                });
+    }
     private View restoreRow;
+    private View probeRow;
     private static final int PICK_BACKUP = 41;
+
+    private View probeRow() {
+        TextView t = Ui.text(this, 15, 500, Ui.WHITE);
+        t.setText(com.mancat.app.L.t("Test similar series"));
+        t.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), Ui.dp(this, 20), Ui.dp(this, 16));
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setOnClickListener(v -> {
+            if (!com.mancat.app.AppLog.on()) {
+                android.widget.Toast.makeText(this, com.mancat.app.L.t("Turn on Record log first"), android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            com.mancat.app.Probe.runSet(getApplicationContext());
+            showProbe();
+        });
+        return t;
+    }
+
+    private void showProbe() {
+        TextView body = Ui.text(this, 13, 400, Ui.WHITE);
+        body.setTextIsSelectable(true);
+        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12));
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(body);
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
+                .setTitle(com.mancat.app.L.t("Test similar series"))
+                .setView(scroll)
+                .setPositiveButton(com.mancat.app.L.t("Close"), null)
+                .create();
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!d.isShowing()) return;
+                boolean more = com.mancat.app.Probe.running();
+                String now = com.mancat.app.Probe.report();
+                if (!now.contentEquals(body.getText())) body.setText(now);
+                if (more) h.postDelayed(this, 1000);
+            }
+        };
+        d.setOnShowListener(x -> tick.run());
+        d.show();
+    }
 
     private View restoreRow() {
         TextView t = Ui.text(this, 15, 500, Ui.WHITE);
@@ -174,13 +240,17 @@ public final class SettingsActivity extends Activity {
     }
 
     private void restart() {
-        Intent home = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        restart(this);
+    }
+
+    static void restart(Activity a) {
+        Intent home = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
         if (home != null) {
             home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, home, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_CANCEL_CURRENT);
-            ((android.app.AlarmManager) getSystemService(ALARM_SERVICE)).set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 400, pi);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(a, 0, home, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_CANCEL_CURRENT);
+            ((android.app.AlarmManager) a.getSystemService(ALARM_SERVICE)).set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 400, pi);
         }
-        finishAffinity();
+        a.finishAffinity();
         System.exit(0);
     }
 

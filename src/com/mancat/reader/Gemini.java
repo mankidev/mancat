@@ -29,7 +29,7 @@ public final class Gemini {
     private static final int FIRST = 6;
     private static final int MAX_LINES = 600;
     private static final long FIRST_IDLE = 6000;
-    private static final long LATER_IDLE = 12000;
+    private static final long LATER_IDLE = 60000;
 
     private static final ScheduledExecutorService RUN = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(() -> {
@@ -96,6 +96,62 @@ public final class Gemini {
         if (book != null && book.timer != null) book.timer.cancel(false);
         book = new Book(id, urls, Math.max(0, start), lang, from, names);
         Trace.at(urls.get(0), "Gemini: chapter opened, " + urls.size() + " pages, start " + (start + 1));
+    }
+
+    private static final java.util.regex.Pattern TR_WORD = java.util.regex.Pattern.compile("\\p{L}+");
+    private static final String TR_VOWELS = "aeıioöuü";
+    private static final java.util.Set<String> DOUBLE_OK = new java.util.HashSet<>(java.util.Arrays.asList(
+        "saat", "maalesef", "maaş", "vaat", "şiir", "fiil", "zaaf", "itaat", "kanaat", "cemaat", "taahhüt", "matbaa", "teessüf", "müteessir",
+        "suiistimal", "kooperatif", "koordin", "saadet", "vaaz", "muaf", "ziraat", "zooloji", "fiilen", "taammüden", "faaliyet", "faal", "inşaat", "taarruz", "kaan"));
+
+    static boolean misspelled(String src, String t) {
+        java.util.Locale tr = new java.util.Locale("tr");
+        String from = src.toLowerCase(tr) + " " + src.toLowerCase(java.util.Locale.ROOT);
+        java.util.regex.Matcher m = TR_WORD.matcher(t.toLowerCase(tr));
+        while (m.find()) {
+            String w = m.group();
+            if (from.contains(w)) continue;
+            if (badYor(w) || badDouble(w)) return true;
+        }
+        return false;
+    }
+
+    private static boolean badYor(String w) {
+        int y = w.indexOf("yor");
+        if (y < 2) return false;
+        char v = w.charAt(y - 1);
+        if ("ıiuü".indexOf(v) < 0) return false;
+        char prev = 0;
+        for (int i = y - 2; i >= 0; i--) if (TR_VOWELS.indexOf(w.charAt(i)) >= 0) {
+            prev = w.charAt(i);
+            break;
+        }
+        if (prev == 0) return false;
+        char want = "ei".indexOf(prev) >= 0 ? 'i' : "aı".indexOf(prev) >= 0 ? 'ı' : "ou".indexOf(prev) >= 0 ? 'u' : 'ü';
+        return v != want;
+    }
+
+    private static boolean badDouble(String w) {
+        for (int i = 1; i < w.length(); i++) {
+            char c = w.charAt(i);
+            if (TR_VOWELS.indexOf(c) < 0 || c != w.charAt(i - 1) || i < 2 || i + 1 >= w.length()) continue;
+            if (i + 1 < w.length() && w.charAt(i + 1) == c) return false;
+            if (i >= 2 && w.charAt(i - 2) == c) return false;
+            for (String ok : DOUBLE_OK) if (w.startsWith(ok)) return false;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean untouched(String src, String t) {
+        String a = src.replaceAll("[^\\p{L}]+", "").toLowerCase(java.util.Locale.ROOT);
+        String b = t.replaceAll("[^\\p{L}]+", "").toLowerCase(java.util.Locale.ROOT);
+        return a.length() >= 4 && a.equals(b) && a.matches(".*(\\p{L})\\1\\1.*");
+    }
+
+    public static synchronized void reset() {
+        if (book != null && book.timer != null) book.timer.cancel(false);
+        book = null;
     }
 
     public static synchronized boolean known(String url) {
@@ -233,7 +289,7 @@ public final class Gemini {
             got = request(b, send, texts);
         } catch (Quota q) {
             coolUntil = System.currentTimeMillis() + q.wait;
-            retry = q.retry && (!q.getMessage().startsWith("HTTP") || b.retries++ < 3);
+            retry = q.retry && (q.getMessage().startsWith("429") || b.retries++ < 3);
             why = q.getMessage();
         } catch (IOException | RuntimeException e) {
             coolUntil = System.currentTimeMillis() + 30000;
@@ -288,9 +344,11 @@ public final class Gemini {
                 + "Translate everything into " + dst + "; never copy " + src + " text into the output. "
                 + "Write natural, spoken " + dst + " the way a good scanlation would: keep the tone, emotion and voice of each character, do not translate word for word. "
                 + "Use nearby lines as context, but translate each id on its own: do not move text from one id to another, do not merge or split lines, do not add anything and do not leave out any part. "
-                + "Silently fix obvious OCR mistakes. "
+                + "If a line is only a fragment that finishes the sentence or question of the line before it, translate the two lines so that, read together, they form one natural " + dst + " sentence in " + dst + " word order, while still returning each id. "
+                + "Silently fix obvious OCR mistakes: OCR often drops, doubles or swaps a letter (a lost C, rn read as m, l read as I, 0 read as O), so read every word as the real word that fits the sentence and translate that. Every word you write must be a real, correctly spelled word of the target language; never copy a broken OCR word into the output. "
                 + "Keep names and honorifics such as -san, -kun, -chan, -sama as they are." + names + " "
-                + "Keep the ending punctuation style of each line (..., !, ?). "
+                + "Brand, app, website, game, company, shop and product names stay exactly as written, including made-up ones and names printed on signs, cups, bags or logos; never translate their parts. Only add a suffix after an apostrophe if the grammar needs it. "
+                + "Keep the ending punctuation style of each line (..., !, ?) and keep a ~ after the same word: AH~ is AH~, never AH. "
                 + "Translate interjections and sound words with short natural " + dst + " equivalents.";
     }
 
@@ -392,6 +450,16 @@ public final class Gemini {
             String t = l.getString("t", "").trim();
             if (!id.isEmpty() && !t.isEmpty() && !byId.containsKey(id)) byId.put(id, t);
         }
+        if (b.lang.startsWith("tr")) {
+            int letters = 0;
+            boolean marked = false;
+            for (String t : byId.values()) for (int i = 0; i < t.length(); i++) {
+                char ch = t.charAt(i);
+                if (Character.isLetter(ch)) letters++;
+                if ("çğıöşüÇĞÖŞÜİâîûÂÎÛ".indexOf(ch) >= 0) marked = true;
+            }
+            if (letters >= 80 && !marked) throw new Quota("reply has no Turkish letters", 2000L, true);
+        }
         boolean cjkTarget = b.lang.startsWith("ja") || b.lang.startsWith("zh") || b.lang.startsWith("ko");
         Map<String, List<String>> got = new HashMap<>();
         for (int i = 0; i < send.size(); i++) {
@@ -412,6 +480,22 @@ public final class Gemini {
                     Trace.at(u, "Gemini: line " + (k + 1) + " has letters from another alphabet, using Google: " + Trace.q(t));
                     t = null;
                 }
+                if (t != null && b.lang.startsWith("tr") && (DIALECT.matcher(t).find() || TITLE_TAIL.matcher(t).find() || SPOKEN.matcher(t).find() || addedHonorific(want.get(k), t) || hesitates(want.get(k), t))) {
+                    Trace.at(u, "Gemini: line " + (k + 1) + " has a non-standard Turkish word, using Google: " + Trace.q(t));
+                    t = null;
+                }
+                if (t != null && b.lang.startsWith("tr") && AND_START.matcher(want.get(k)).find() && !want.get(k).trim().endsWith("?") && YA_START.matcher(t).find()) {
+                    Trace.at(u, "Gemini: line " + (k + 1) + " turned AND into YA, using Google: " + Trace.q(t));
+                    t = null;
+                }
+                if (t != null && b.lang.startsWith("tr") && misspelled(want.get(k), t)) {
+                    Trace.at(u, "Gemini: line " + (k + 1) + " has a misspelled Turkish word, using Google: " + Trace.q(t));
+                    t = null;
+                }
+                if (t != null && untouched(want.get(k), t)) {
+                    Trace.at(u, "Gemini: line " + (k + 1) + " came back untranslated, using Google: " + Trace.q(t));
+                    t = null;
+                }
                 if (t != null && clipped(want.get(k), t)) {
                     Trace.at(u, "Gemini: line " + (k + 1) + " looks cut at the start, using Google: " + Trace.q(t));
                     t = null;
@@ -428,6 +512,27 @@ public final class Gemini {
         }
         return got;
     }
+
+    private static final java.util.regex.Pattern AND_START = java.util.regex.Pattern.compile("(?i)^[^\\p{L}]*and\\s");
+    private static final java.util.regex.Pattern YA_START = java.util.regex.Pattern.compile("(?iu)^[^\\p{L}]*ya\\s");
+    private static final java.util.regex.Pattern HONOR = java.util.regex.Pattern.compile("(?iu)-(san|kun|chan|sama|senpai|sensei|ssi|nim)(?!\\p{L})");
+
+    private static final java.util.regex.Pattern SPOKEN = java.util.regex.Pattern.compile("(?iu)\\p{L}{2,}[ıiuü]yo(?:m|z|nuz|nüz|sun|sunuz|lar|du|dum|dun|duk|muş)(?!\\p{L})|\\p{L}{3,}[ıiuü]yo(?!\\p{L})");
+    private static final java.util.regex.Pattern SEY_START = java.util.regex.Pattern.compile("(?iu)^[^\\p{L}]*ş(?:-ş)?ey(?!\\p{L})");
+    private static final java.util.regex.Pattern HESITATION = java.util.regex.Pattern.compile("(?i)^[^A-Za-z]*(?:u+h*|u+m+|e+r+|e+h*|w+e+l+|h+m+|a+h+)(?![A-Za-z])");
+
+    static boolean hesitates(String src, String t) {
+        return SEY_START.matcher(t).find() && !HESITATION.matcher(src).find() && !src.trim().matches("(?is)^[^A-Za-z]*(?:[a-z]+-)?(?:thing|stuff|so)\\b.*");
+    }
+
+    static boolean addedHonorific(String src, String t) {
+        java.util.regex.Matcher m = HONOR.matcher(t);
+        while (m.find()) if (!src.toLowerCase(java.util.Locale.ROOT).contains(m.group(1).toLowerCase(java.util.Locale.ROOT))) return true;
+        return false;
+    }
+
+    private static final java.util.regex.Pattern TITLE_TAIL = java.util.regex.Pattern.compile("(?i)\\p{L}-m+r?s+(?!\\p{L})");
+    private static final java.util.regex.Pattern DIALECT = java.util.regex.Pattern.compile("[əƏ]|(?iu:\\p{L}*m[ıiuü]ş[e]m)(?!\\p{L})");
 
     static boolean alien(String src, String t) {
         java.util.Set<Character.UnicodeScript> have = new java.util.HashSet<>();

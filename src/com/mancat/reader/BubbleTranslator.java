@@ -18,7 +18,6 @@ import com.grack.nanojson.JsonWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -107,6 +106,18 @@ public final class BubbleTranslator {
         for (Spot s : spots) c.add(s.copy());
         synchronized (PRESCAN) {
             PRESCAN.put(url, c);
+        }
+    }
+
+    private static final java.util.Set<String> STALE = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    public static void forgetAll(List<String> urls) {
+        for (String u : urls) {
+            forget(u);
+            STALE.add(u);
+            synchronized (PRESCAN) {
+                PRESCAN.remove(u);
+            }
         }
     }
 
@@ -218,11 +229,35 @@ public final class BubbleTranslator {
         return got;
     }
 
+    private static final java.util.Set<String> ASKED = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
     public static void warm(String from) {
         try {
+            TextRecognizer r = recognizer(from);
+            ensureModule(r, from);
             Bitmap b = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
-            recognizer(from).process(InputImage.fromBitmap(b, 0));
+            r.process(InputImage.fromBitmap(b, 0));
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void ensureModule(TextRecognizer r, String from) {
+        String id = script(from);
+        if (!ASKED.add(id)) return;
+        try {
+            com.google.android.gms.common.moduleinstall.ModuleInstallClient c = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(com.mancat.app.App.get());
+            c.areModulesAvailable(r).addOnSuccessListener(res -> {
+                if (res.areModulesAvailable()) return;
+                Trace.at("mlkit", "ML Kit model missing (" + (id.isEmpty() ? "latin" : id) + "), asking Play services to download");
+                c.installModules(com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(r).build())
+                        .addOnSuccessListener(x -> Trace.at("mlkit", "ML Kit model install " + (x.areModulesAlreadyInstalled() ? "already done" : "started")))
+                        .addOnFailureListener(e -> {
+                            ASKED.remove(id);
+                            Trace.at("mlkit", "ML Kit model install failed: " + e);
+                        });
+            }).addOnFailureListener(e -> ASKED.remove(id));
+        } catch (Throwable e) {
+            ASKED.remove(id);
         }
     }
 
@@ -262,10 +297,11 @@ public final class BubbleTranslator {
     private static final java.util.regex.Pattern CREDIT = java.util.regex.Pattern.compile(
             "(?i)(https?://|www\\.|(?<=[\\p{L}\\p{N}])\\.(com|net|org|io|xyz|tr|me|gg|site|online|to|cc)\\b|discord|patreon|ko-?fi|paypal|instagram|twitter|facebook|tiktok"
                     + "|scans?\\b|scanlat|fansub|\\b(tl|pr|ts|qc|cl|rd|clean|redraw|typeset|typesetter|typesetting|proofread|proofreader|editor|raw|raws|l[ae]tt?er(?:ing|er)s?|transl\\p{L}*)\\s*[:/\\-–]|^\\s*(story|art|script|lettered|translated|edited)(\\s+by)?\\s*[:/]"
-                    + "|\\braws\\b|\\btls\\b|original work\\s*:|on ?the ?web\\s*[=:/-]|^\\s*credits?\\b|(?-i:^\\s*by\\s+\\p{Lu}\\p{Ll}[\\p{L}'’]*(?:\\s+\\p{Lu}\\p{Ll}[\\p{L}'’]*){1,2}\\s*$)|\\b(letterer|pencil?ler|colou?rist|inker)\\b|\\bcredits?\\s*[:/]|join us|discover more chapters|read (it )?(at|on)\\b|\\bc\\s?h?\\s?a\\s?p\\s?[t1il]\\s?e\\s?r\\s*[a-z]?\\d|\\bch\\.?\\s*\\d|\\bepisode\\s*\\d|\\bep\\.?\\s*\\d|bölüm\\s*\\d|©)");
+                    + "|\\braws\\b|\\btls\\b|^\\s*story\\s*[|:·].*\\bart\\b|^\\s*\\S*(?:translations|scans|scanlations)\\s*$|(?-i:^\\s*(?:TL|PR|TS|QC|CL|RD)\\s+\\p{Lu}\\p{Ll}+\\s*$)|글\\s*[|:]|그림\\s*[|:]|original work\\s*:|on ?the ?web\\s*[=:/-]|^\\s*credits?\\b|(?-i:^\\s*by\\s+\\p{Lu}\\p{Ll}[\\p{L}'’]*(?:\\s+\\p{Lu}\\p{Ll}[\\p{L}'’]*){1,2}\\s*$)|\\b(letterer|pencil?ler|colou?rist|inker)\\b|\\bcredits?\\s*[:/]|join us|discover more chapters|read (it )?(at|on)\\b|\\bc\\s?h?\\s?a\\s?p\\s?[t1il]\\s?e\\s?r\\s*[a-z]?\\d|\\bch\\.?\\s*\\d|\\bepisode\\s*\\d|\\bep\\.?\\s*\\d|bölüm\\s*\\d|©)");
 
     public static volatile java.io.File store;
-    private static final long KEEP = 24L * 3600 * 1000;
+    private static final long LOG_KEEP = 24L * 3600 * 1000;
+    private static final long LIMIT = 150L * 1024 * 1024;
     private static final java.util.concurrent.atomic.AtomicInteger SAVES = new java.util.concurrent.atomic.AtomicInteger();
 
     public static List<Spot> page(String url, Tiles t, String lang, String from, List<String> names, String country, List<String> before, NameGuard guard) throws IOException {
@@ -283,6 +319,10 @@ public final class BubbleTranslator {
                     names == null ? 0 : names.size(), guard == null || guard.isEmpty() ? "no" : "yes");
             java.io.File f = url == null ? null : file(url, lang, style, from);
             if (f != null) FILES.put(url, f);
+            if (f != null && STALE.remove(url)) {
+                f.delete();
+                new java.io.File(f.getPath() + ".log").delete();
+            }
             List<Spot> raw = f == null ? null : load(f);
             if (raw != null) {
                 Trace.log("CACHE: loaded from disk (%s), %d bubbles, age %d min%s", f.getName(), raw.size(),
@@ -352,7 +392,7 @@ public final class BubbleTranslator {
     }
 
     private static List<Spot> load(java.io.File f) {
-        if (!f.isFile() || System.currentTimeMillis() - f.lastModified() > KEEP) return null;
+        if (!f.isFile()) return null;
         try {
             JsonArray a = JsonParser.array().from(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             List<Spot> out = new ArrayList<>();
@@ -372,9 +412,34 @@ public final class BubbleTranslator {
                 if (texts != null) for (int k = 0; k < texts.size(); k++) s.partTexts.add(texts.getString(k));
                 out.add(s);
             }
+            f.setLastModified(System.currentTimeMillis());
             return out;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private static void prune(java.io.File dir) {
+        java.io.File[] all = dir.listFiles();
+        if (all == null) return;
+        long now = System.currentTimeMillis();
+        List<java.io.File> kept = new ArrayList<>();
+        long total = 0;
+        for (java.io.File o : all) {
+            String n = o.getName();
+            if (n.endsWith(".log") && now - o.lastModified() > LOG_KEEP || n.endsWith(".tmp") && now - o.lastModified() > 3600000L) {
+                o.delete();
+                continue;
+            }
+            kept.add(o);
+            total += o.length();
+        }
+        if (total <= LIMIT) return;
+        kept.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (java.io.File o : kept) {
+            if (total <= LIMIT * 4 / 5) break;
+            total -= o.length();
+            o.delete();
         }
     }
 
@@ -405,8 +470,7 @@ public final class BubbleTranslator {
             java.nio.file.Files.write(tmp.toPath(), JsonWriter.string(a).getBytes(StandardCharsets.UTF_8));
             if (!tmp.renameTo(f)) tmp.delete();
             if (SAVES.incrementAndGet() % 40 == 1 && dir != null) {
-                java.io.File[] old = dir.listFiles();
-                if (old != null) for (java.io.File o : old) if (System.currentTimeMillis() - o.lastModified() > KEEP) o.delete();
+                prune(dir);
             }
         } catch (IOException ignored) {
         }
@@ -476,7 +540,7 @@ public final class BubbleTranslator {
             String bare = s.source.trim().replaceAll("[^A-Za-z]", "");
             String stem = s.source.trim().replaceAll("['’].*$", "").replaceAll("[^A-Za-z]", "");
             boolean word = bare.length() >= 3 && (Words.known(bare) || stem.length() >= 3 && Words.known(stem)) || TINY.contains(bare.toLowerCase(Locale.ROOT));
-            boolean said = english(from) && s.box.height() < t.width * 0.04f && word;
+            boolean said = english(from) && s.box.height() < t.width * 0.04f && word && !s.source.trim().matches("[a-z]+");
             if (!joined && !said && letters(s.source) < 8 && !s.source.trim().matches("(?s).*\\s.*|.*[!?.…,]$")) {
                 Trace.log("OCR leftover skipped (short single word, may be a sound effect): %s", Trace.q(s.source));
                 spots.remove(s);
@@ -538,41 +602,6 @@ public final class BubbleTranslator {
     }
 
 
-    private static long gap(Rect a, Rect b) {
-        long dx = Math.max(0, Math.max(a.left - b.right, b.left - a.right));
-        long dy = Math.max(0, Math.max(a.top - b.bottom, b.top - a.bottom));
-        return dx * dx + dy * dy;
-    }
-
-    static boolean matches(String ocr, String said) {
-        if (ocr == null || said == null) return false;
-        if (cjkCount(ocr) >= 2) {
-            java.util.Set<Integer> have = new java.util.HashSet<>();
-            said.codePoints().filter(BubbleTranslator::eastern).forEach(have::add);
-            int n = 0;
-            int hit = 0;
-            for (int c : ocr.codePoints().toArray()) {
-                if (!eastern(c)) continue;
-                n++;
-                if (have.contains(c)) hit++;
-            }
-            return n >= 2 && hit * 10 >= n * 6;
-        }
-        java.util.Set<String> have = new java.util.HashSet<>(java.util.Arrays.asList(said.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")));
-        int n = 0;
-        int hit = 0;
-        boolean longOne = false;
-        for (String x : ocr.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
-            if (x.length() < 2) continue;
-            n++;
-            if (have.contains(x)) {
-                hit++;
-                if (x.length() >= 3) longOne = true;
-            }
-        }
-        return n > 0 && longOne && hit * 10 >= n * 6;
-    }
-
     private static boolean eastern(int c) {
         Character.UnicodeScript s = Character.UnicodeScript.of(c);
         return s == Character.UnicodeScript.HAN || s == Character.UnicodeScript.HIRAGANA || s == Character.UnicodeScript.KATAKANA || s == Character.UnicodeScript.HANGUL;
@@ -585,6 +614,7 @@ public final class BubbleTranslator {
 
 
     private static final java.util.regex.Pattern LEAD_DOTS = java.util.regex.Pattern.compile("^\\s*(\\.{2,}|…)\\s*");
+    private static final java.util.regex.Pattern TAIL_DASH = java.util.regex.Pattern.compile("[A-Za-z][-–—]\\s*$");
     private static final java.util.regex.Pattern TAIL_DOTS = java.util.regex.Pattern.compile("\\s*(\\.{2,}|…)\\s*$");
 
     private static final java.util.Set<String> DANGLING = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -596,10 +626,14 @@ public final class BubbleTranslator {
             "(?i)^[^A-Za-z]*(will|would|can|could|should|must|might|is|are|was|were|has|had)\\s+"
                     + "(?!(you|i|he|she|it|we|they|this|that|there|these|those|the|a|an|my|your|his|her|our|their|not|anyone|anybody|someone|somebody|everyone|everybody|something|anything|nothing|it's|that's)\\b)[a-z]");
 
+    private static final java.util.regex.Pattern FRAGMENT = java.util.regex.Pattern.compile("(?i)^[^A-Za-z]*(?:(?!(?:some|no|any|every)?thing\\b|morning\\b|evening\\b|king\\b|ring\\b|spring\\b|ceiling\\b|building\\b|wedding\\b)[a-z]{2,}ing|with|about|for|to|at|from|like|over|after|before|without)\\b");
+
     static boolean continues(String a, String b) {
         a = a.trim();
         b = b.trim();
         if (a.isEmpty() || b.isEmpty()) return false;
+        if (shouting(a) && !shouting(b) && !b.contains(" ")) return false;
+        if (a.endsWith("?") && b.endsWith("?") && FRAGMENT.matcher(b).find() && b.split("\\s+").length <= 5) return true;
         char last = a.charAt(a.length() - 1);
         if (last == ',' || last == '-' || last == '–' || last == '—') return true;
         boolean tail = TAIL_DOTS.matcher(a).find();
@@ -628,11 +662,11 @@ public final class BubbleTranslator {
         for (int k = chains.size() - 1; k >= Math.max(0, chains.size() - 3); k--) {
             List<Spot> c = chains.get(k);
             Spot e = c.get(c.size() - 1);
-            if (c.size() >= 4 || !TAIL_DOTS.matcher(e.source.trim()).find()) continue;
+            if (c.size() >= 4 || !TAIL_DOTS.matcher(e.source.trim()).find() && !TAIL_DASH.matcher(e.source.trim()).find()) continue;
             int dx = Math.max(0, Math.max(e.box.left - s.box.right, s.box.left - e.box.right));
             int dy = Math.max(0, Math.max(e.box.top - s.box.bottom, s.box.top - e.box.bottom));
             double d = Math.hypot(dx, dy);
-            if (d < best) {
+            if (d <= 1600 && d < best) {
                 best = d;
                 pick = c;
             }
@@ -781,7 +815,53 @@ public final class BubbleTranslator {
         return 'A';
     }
 
+    private static final java.util.regex.Pattern RUN = java.util.regex.Pattern.compile("(\\p{L})\\1{2,}");
+    private static final java.util.regex.Pattern VOWEL = java.util.regex.Pattern.compile("[aeıioöuüAEIİOÖUÜ](?=[^aeıioöuüAEIİOÖUÜ]*$)");
+
+    private static final java.util.regex.Pattern LAST_WORD = java.util.regex.Pattern.compile("\\p{L}+(?=[^\\p{L}]*$)");
+
+    private static int stretch(String t) {
+        java.util.regex.Matcher w = LAST_WORD.matcher(t);
+        if (!w.find()) return 0;
+        java.util.regex.Matcher m = RUN.matcher(w.group());
+        int extra = 0;
+        while (m.find()) extra += m.group().length() - 1;
+        return extra;
+    }
+
+    private static String restretch(String v, int extra) {
+        if (v == null || extra <= 0 || RUN.matcher(v).find()) return v;
+        java.util.regex.Matcher w = LAST_WORD.matcher(v);
+        if (!w.find()) return v;
+        String word = w.group();
+        java.util.regex.Matcher m = VOWEL.matcher(word);
+        if (!m.find()) return v;
+        StringBuilder add = new StringBuilder();
+        for (int i = 0; i < Math.min(extra, 3); i++) add.append(m.group());
+        String grown = word.substring(0, m.end()) + add + word.substring(m.end());
+        return v.substring(0, w.start()) + grown + v.substring(w.end());
+    }
+
     private static List<String> translateAll(List<String> texts, String lang, String from, List<String> detected, NameGuard guard) throws IOException {
+        int[] extra = new int[texts.size()];
+        boolean any = false;
+        List<String> plainTexts = new ArrayList<>();
+        for (int k = 0; k < texts.size(); k++) {
+            extra[k] = stretch(texts.get(k));
+            any |= extra[k] > 0;
+            plainTexts.add(RUN.matcher(texts.get(k)).replaceAll("$1"));
+        }
+        List<String> out = translateFlat(plainTexts, lang, from, detected, guard);
+        if (any) for (int k = 0; k < out.size() && k < extra.length; k++) {
+            if (extra[k] <= 0) continue;
+            String v = restretch(out.get(k), extra[k]);
+            Trace.log("  stretched word: %s => %s", Trace.q(plainTexts.get(k)), Trace.q(v));
+            out.set(k, v);
+        }
+        return out;
+    }
+
+    private static List<String> translateFlat(List<String> texts, String lang, String from, List<String> detected, NameGuard guard) throws IOException {
         Trace.log("  translator: Google");
         if (guard == null || guard.isEmpty()) return googleAll(texts, lang, detected);
         List<NameGuard.Masked> masked = new ArrayList<>();
@@ -828,7 +908,7 @@ public final class BubbleTranslator {
     }
 
     private static String bare(String s) {
-        String v = java.text.Normalizer.normalize(s.replace('ı', 'i').replace('İ', 'I'), java.text.Normalizer.Form.NFD).toLowerCase(Locale.ROOT);
+        String v = java.text.Normalizer.normalize(s.replace('ı', 'i').replace('İ', 'I').replace('|', 'I'), java.text.Normalizer.Form.NFD).toLowerCase(Locale.ROOT);
         return v.replaceAll("[^\\p{L}\\p{N}]+", "").replaceAll("\\p{M}+", "");
     }
 
@@ -889,6 +969,19 @@ public final class BubbleTranslator {
     private static String plain(String s, String lang) {
         if (!lang.startsWith("tr")) return s;
         s = ORDINAL.matcher(s).replaceAll("$1.");
+        java.util.regex.Matcher m = HATS.matcher(s);
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        while (m.find()) {
+            out.append(flatHats(s.substring(at, m.start()))).append(m.group());
+            at = m.end();
+        }
+        return out.append(flatHats(s.substring(at))).toString();
+    }
+
+    private static final java.util.regex.Pattern HATS = java.util.regex.Pattern.compile("(?<!\\p{L})(?:hâlâ|HÂLÂ|Hâlâ)(?!\\p{L})");
+
+    private static String flatHats(String s) {
         return s.replace('â', 'a').replace('Â', 'A').replace('î', 'i').replace('Î', 'İ').replace('û', 'u').replace('Û', 'U');
     }
 
@@ -934,14 +1027,6 @@ public final class BubbleTranslator {
         return kept;
     }
 
-    private static boolean same(Rect a, Rect b) {
-        Rect cut = new Rect();
-        if (!cut.setIntersect(a, b)) return false;
-        long common = (long) cut.width() * cut.height();
-        long union = (long) a.width() * a.height() + (long) b.width() * b.height() - common;
-        return union > 0 && common * 100 >= union * 55;
-    }
-
     private static List<Spot> scan(Tiles t, Bitmap[] soft, String from) throws IOException {
         int w = t.width;
         float up = Math.max(1f, Math.min(2f, 1600f / w));
@@ -954,6 +1039,7 @@ public final class BubbleTranslator {
         List<Float> sizes = new ArrayList<>();
         List<Boolean> turned = new ArrayList<>();
         List<Integer> rows = new ArrayList<>();
+        List<int[]> fences = new ArrayList<>();
         for (int top = 0; ; top += span - overlap) {
             int bottom = Math.min(t.height, top + span);
             Bitmap crop = BubbleFinder.crop(t, soft, new Rect(0, top, w, bottom));
@@ -969,24 +1055,52 @@ public final class BubbleTranslator {
             try {
                 r = Tasks.await(recognizer(from).process(InputImage.fromBitmap(big, 0)), 30, TimeUnit.SECONDS);
             } catch (java.util.concurrent.ExecutionException e) {
+                big.recycle();
                 Throwable c = e.getCause();
                 Trace.log("ML Kit slice y=%d-%d ERROR: %s", top, bottom, Trace.err(c));
-                if (c instanceof MlKitException && ((MlKitException) c).getErrorCode() == MlKitException.UNAVAILABLE) throw new Failure(NOT_READY, "model");
+                if (c instanceof MlKitException && ((MlKitException) c).getErrorCode() == MlKitException.UNAVAILABLE) {
+                    ensureModule(recognizer(from), from);
+                    throw new Failure(NOT_READY, "model");
+                }
                 throw new IOException(c);
             } catch (Exception e) {
+                big.recycle();
                 Trace.log("ML Kit slice y=%d-%d ERROR: %s", top, bottom, Trace.err(e));
                 throw new IOException(e);
-            } finally {
-                big.recycle();
             }
             Trace.log("ML Kit (%s) slice y=%d-%d, %dx%d px (x%.2f): %d blocks, %d ms", script(from).isEmpty() ? "latin" : script(from), top, bottom, bw, bh, up, r.getTextBlocks().size(), System.currentTimeMillis() - t0);
             int lo = top == 0 ? 0 : top + overlap / 2;
             int hi = bottom >= t.height ? t.height : bottom - overlap / 2;
-            for (Text.TextBlock b : r.getTextBlocks()) for (Piece pc : pieces(b)) {
+            int firstOfSlice = boxes.size();
+            List<Piece> found = new ArrayList<>();
+            try {
+                for (Text.TextBlock b : r.getTextBlocks()) found.addAll(pieces(b, big));
+            } finally {
+                big.recycle();
+            }
+            for (Piece pc : found) {
+                if (pc.fence >= 0) {
+                    int reach = Math.round((pc.fenceBottom - pc.fenceTop) / up);
+                    fences.add(new int[]{Math.round(pc.fence / up), Math.round(pc.fenceTop / up) + top - reach, Math.round(pc.fenceBottom / up) + top + reach});
+                }
                 Rect raw = pc.box;
                 Rect box = new Rect(Math.round(raw.left / up), Math.round(raw.top / up) + top, Math.round(raw.right / up), Math.round(raw.bottom / up) + top);
                 int cy = box.centerY();
-                if (cy < lo || cy >= hi) continue;
+                int edge = Math.max(3, Math.round(4 / up));
+                boolean cutTop = top > 0 && box.top <= top + edge;
+                boolean cutBottom = bottom < t.height && box.bottom >= bottom - edge;
+                if (cutTop && box.bottom <= top + overlap - edge || cutBottom && box.top >= bottom - overlap + edge) continue;
+                if ((cutTop || cutBottom) && (cy < lo || cy >= hi)) continue;
+                if (!cutTop && !cutBottom && top > 0 && box.top < top + overlap) {
+                    boolean twice = false;
+                    for (int k = firstOfSlice - 1; k >= 0 && !twice; k--) {
+                        Rect o = boxes.get(k);
+                        if (o.bottom < top) continue;
+                        Rect in = new Rect();
+                        if (in.setIntersect(o, box) && in.width() * (long) in.height() > Math.min(o.width() * (long) o.height(), box.width() * (long) box.height()) / 2) twice = true;
+                    }
+                    if (twice) continue;
+                }
                 String text = pc.text;
                 boolean asian = CJK.matcher(text).find();
                 if (letters(text) < (asian ? 1 : 2)) {
@@ -1063,6 +1177,18 @@ public final class BubbleTranslator {
                     Rect reach = new Rect(a.left - pad, a.top - pad, a.right + pad, a.bottom + pad);
                     Rect b = boxes.get(j);
                     if (!Rect.intersects(reach, b)) continue;
+                    boolean fenced = false;
+                    for (int[] f : fences) {
+                        boolean across = a.right <= f[0] + 3 && b.left >= f[0] - 3 || b.right <= f[0] + 3 && a.left >= f[0] - 3;
+                        if (across && Math.min(a.bottom, f[2]) > Math.max(a.top, f[1]) && Math.min(b.bottom, f[2]) > Math.max(b.top, f[1])) {
+                            fenced = true;
+                            break;
+                        }
+                    }
+                    if (fenced) {
+                        if (apart.add(texts.get(i) + "|" + texts.get(j))) Trace.log("  OCR not joined (split line between): %s | %s", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
+                        continue;
+                    }
                     if (rows.get(i) >= 2 && rows.get(j) >= 2 && (a.right <= b.left || b.right <= a.left) && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height(), b.height()) / 2) continue;
                     boolean row = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height(), b.height()) * 0.7f;
                     if (!turned.get(i)) {
@@ -1079,8 +1205,14 @@ public final class BubbleTranslator {
                     boolean aFirst = turned.get(i) && beside ? a.centerX() >= b.centerX() : !turned.get(i) && row && beside ? rightToLeft == (a.centerX() >= b.centerX()) : a.top <= b.top;
                     String ni = flat(texts.get(i));
                     String nj = flat(texts.get(j));
-                    int dup = ni.length() >= 12 && nj.contains(ni) ? 2 : nj.length() >= 12 && ni.contains(nj) ? 1 : 0;
-                    String joined = dup == 1 ? texts.get(i) : dup == 2 ? texts.get(j) : aFirst ? texts.get(i) + " " + texts.get(j) : texts.get(j) + " " + texts.get(i);
+                    int dup = ni.length() >= 12 && nj.contains(ni) || ni.length() >= 6 && ni.length() < nj.length() && (nj.startsWith(ni) || nj.endsWith(ni)) ? 2
+                            : nj.length() >= 12 && ni.contains(nj) || nj.length() >= 6 && nj.length() < ni.length() && (ni.startsWith(nj) || ni.endsWith(nj)) ? 1 : 0;
+                    String head = aFirst ? texts.get(i) : texts.get(j);
+                    String tail = aFirst ? texts.get(j) : texts.get(i);
+                    int ov = dup > 0 ? 0 : overlap(head, tail);
+                    if (ov > 0 && ov == head.trim().split("\\s+").length) dup = aFirst ? 2 : 1;
+                    String rest = ov >= 2 && dup == 0 ? String.join(" ", java.util.Arrays.asList(tail.trim().split("\\s+")).subList(ov, tail.trim().split("\\s+").length)) : tail;
+                    String joined = dup == 1 ? texts.get(i) : dup == 2 ? texts.get(j) : head + " " + rest;
                     Trace.log("  OCR join%s: %s + %s", dup > 0 ? " (line read twice, kept the longer)" : "", Trace.q(texts.get(i)), Trace.q(texts.get(j)));
                     a.union(b);
                     texts.set(i, joined);
@@ -1126,6 +1258,9 @@ public final class BubbleTranslator {
     private static final class Piece {
         Rect box;
         String text;
+        int fence = -1;
+        int fenceTop;
+        int fenceBottom;
         final List<Rect> lines = new ArrayList<>();
         final List<Float> angles = new ArrayList<>();
     }
@@ -1135,44 +1270,75 @@ public final class BubbleTranslator {
         return n >= 2 || (n == 1 && (s.trim().matches("(?i)[ia][.,!?…]*") || CJK.matcher(s).find()));
     }
 
-    private static List<Piece> pieces(Text.TextBlock b) {
+    private static List<Piece> pieces(Text.TextBlock b, Bitmap img) {
         List<List<Rect>> rows = new ArrayList<>();
         float turn = 0f;
         for (Text.Line l : b.getLines()) {
             List<Rect> row = new ArrayList<>();
-            for (Text.Element e : l.getElements()) if (e.getBoundingBox() != null && word(e.getText())) row.add(e.getBoundingBox());
+            for (Text.Element e : l.getElements()) if (e.getBoundingBox() != null) for (Trim tr : words(e, img)) if (tr.box != null && word(tr.text)) row.add(tr.box);
             rows.add(row);
             turn += Math.abs(l.getAngle()) % 180f;
         }
         int n = b.getLines().size();
         boolean side = n > 0 && turn / n > 45f && turn / n < 135f;
         int x = side ? -1 : BubbleFinder.column(rows);
+        if (x < 0 && !side) {
+            x = BubbleFinder.gap(rows, (p, q) -> wall(img, p, q));
+            if (x >= 0) Trace.log("  OCR block split at wide gap x=%d: %s", x, Trace.q(b.getText()));
+        }
         List<Piece> out = new ArrayList<>();
         if (x < 0) {
             Piece p = new Piece();
             p.box = b.getBoundingBox();
             if (p.box == null) return out;
-            p.text = joined(java.util.Collections.singletonList(b));
+            p.text = joined(java.util.Collections.singletonList(b), img);
+            Rect tight = null;
+            boolean cut = false;
             for (Text.Line l : b.getLines()) if (l.getBoundingBox() != null) {
-                p.lines.add(l.getBoundingBox());
+                Rect lb = null;
+                for (Text.Element e : l.getElements()) for (Trim tr : words(e, img)) {
+                    cut |= tr.cut;
+                    if (tr.box == null || tr.text.isEmpty()) continue;
+                    if (lb == null) lb = new Rect(tr.box);
+                    else lb.union(tr.box);
+                }
+                if (lb == null) lb = l.getBoundingBox();
+                p.lines.add(lb);
                 p.angles.add(l.getAngle());
+                if (tight == null) tight = new Rect(lb);
+                else tight.union(lb);
             }
+            if (cut && tight != null) p.box = tight;
             out.add(p);
             return out;
         }
         for (int s = 0; s < 2; s++) {
             Piece p = new Piece();
+            p.fence = x;
+            Rect bb = b.getBoundingBox();
+            if (bb != null) {
+                p.fenceTop = bb.top;
+                p.fenceBottom = bb.bottom;
+            }
             StringBuilder t = new StringBuilder();
             for (Text.Line l : b.getLines()) {
                 Rect lb = null;
                 StringBuilder w = new StringBuilder();
-                for (Text.Element e : l.getElements()) {
-                    Rect eb = e.getBoundingBox();
-                    if (eb == null || (eb.centerX() < x) != (s == 0)) continue;
-                    if (lb == null) lb = new Rect(eb);
-                    else lb.union(eb);
-                    if (w.length() > 0) w.append(' ');
-                    w.append(e.getText().trim());
+                List<Text.Element> es = l.getElements();
+                for (int ei = 0; ei < es.size(); ei++) {
+                    Text.Element e = es.get(ei);
+                    if (e.getBoundingBox() == null) continue;
+                    List<Trim> ws = words(e, img);
+                    for (int k = 0; k < ws.size(); k++) {
+                        Trim tr = ws.get(k);
+                        Rect eb = tr.box;
+                        if (eb == null || tr.text.isEmpty() || (eb.centerX() < x) != (s == 0)) continue;
+                        if (lb == null) lb = new Rect(eb);
+                        else lb.union(eb);
+                        if (w.length() > 0) w.append(' ');
+                        w.append(tr.text);
+                        if (k == ws.size() - 1) w.append(tilde(l, ei, img));
+                    }
                 }
                 if (lb == null) continue;
                 p.lines.add(lb);
@@ -1214,6 +1380,31 @@ public final class BubbleTranslator {
         }
     }
 
+    static boolean logo(String text) {
+        if (text.matches(".*[.!?…].*")) return false;
+        String[] w = text.toUpperCase(Locale.ROOT).trim().split("[^\\p{L}]+");
+        int n = w.length;
+        if (n < 4) return false;
+        for (int p = 2; p <= n / 2; p++) {
+            boolean same = true;
+            for (int i = p; i < n && same; i++) {
+                String x = w[i];
+                String y = w[i - p];
+                int k = Math.min(x.length(), y.length());
+                same = k >= 2 && x.regionMatches(0, y, 0, Math.min(k, 3)) && (k >= 3 || x.equals(y));
+            }
+            if (!same) continue;
+            boolean mixed = false;
+            int longest = 0;
+            for (int i = 0; i < p; i++) {
+                if (!w[i].equals(w[0])) mixed = true;
+                longest = Math.max(longest, w[i].length());
+            }
+            if (mixed && longest >= 4) return true;
+        }
+        return false;
+    }
+
     static boolean junk(String text, List<String> names) {
         if (CREDIT.matcher(text).find()) return true;
         int letters = 0;
@@ -1235,6 +1426,8 @@ public final class BubbleTranslator {
         }
         if (words == 0 && !asian) return true;
         if (words > 0 && bare * 2 > words && !CJK.matcher(text).find()) return true;
+        if (logo(text)) return true;
+        if (text.trim().matches("\\d+\\s?[-–]\\s?\\p{L}+")) return true;
         String flat = flat(text);
         if (names != null && flat.length() >= 6) {
             for (String n : names) {
@@ -1255,7 +1448,7 @@ public final class BubbleTranslator {
     }
 
     private static final java.util.regex.Pattern SENTENCE = java.util.regex.Pattern.compile("(^|[.!?…]\\s+|(?:^|\\s)[\"“«(]\\s*)(\\p{Ll})");
-    private static final java.util.regex.Pattern ACRONYM = java.util.regex.Pattern.compile("(?<![A-Za-z'’])(?:((?:[A-Z]\\.){2,}[A-Z]?)|[A-Z]{2,4})(?![A-Za-z'’])");
+    private static final java.util.regex.Pattern ACRONYM = java.util.regex.Pattern.compile("(?<![A-Za-z'’-])(?:((?:[A-Z]\\.){2,}[A-Z]?)|[A-Z]{2,4})(?![A-Za-z'’])");
     private static final java.util.regex.Pattern DOTTED_S = java.util.regex.Pattern.compile("(?<![A-Za-z])((?:[A-Z]\\.){2,})S(?![A-Za-z])");
     private static final java.util.regex.Pattern LONE_I = java.util.regex.Pattern.compile("\\bi(?=$|[\\s,.!?…'’])");
 
@@ -1321,6 +1514,15 @@ public final class BubbleTranslator {
         text = HONORIFIC.matcher(text).replaceAll("$1-$2");
         StringBuilder b = new StringBuilder();
         boolean english = from == null || from.isEmpty() || from.startsWith("en");
+        int capsUp = 0;
+        int capsAll = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!Character.isLetter(c) || c == 'l') continue;
+            capsAll++;
+            if (Character.isUpperCase(c)) capsUp++;
+        }
+        boolean shout = capsAll >= 2 && capsUp >= capsAll * 0.8f;
         for (String w : text.split(" ")) {
             if (b.length() > 0) b.append(' ');
             boolean letter = false;
@@ -1338,6 +1540,16 @@ public final class BubbleTranslator {
                 }
             }
             if (letter) w = w.replace('|', 'I');
+            if (shout && letter && w.indexOf('l') >= 0) {
+                int up = 0;
+                boolean other = false;
+                for (int i = 0; i < w.length(); i++) {
+                    char c = w.charAt(i);
+                    if (Character.isUpperCase(c)) up++;
+                    else if (Character.isLowerCase(c) && c != 'l') other = true;
+                }
+                if (shout && up >= 1 && !other) w = w.replace('l', 'I');
+            }
             b.append(w);
         }
         String s = b.toString();
@@ -1412,11 +1624,11 @@ public final class BubbleTranslator {
         return all >= 2 && kana * 4 >= all * 3 && size < body * 0.55f;
     }
 
-    private static String joined(List<Text.TextBlock> blocks) {
+    private static String joined(List<Text.TextBlock> blocks, Bitmap img) {
         StringBuilder b = new StringBuilder();
         for (Text.TextBlock block : blocks) {
             for (Text.Line line : columns(block)) {
-                String s = line.getText().trim();
+                String s = lineText(line, img).trim();
                 if (s.isEmpty()) continue;
                 if (b.length() > 0) {
                     char last = b.charAt(b.length() - 1);
@@ -1427,6 +1639,232 @@ public final class BubbleTranslator {
             }
         }
         return b.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    static int overlap(String head, String tail) {
+        String[] h = head.trim().split("\\s+");
+        String[] t = tail.trim().split("\\s+");
+        for (int n = Math.min(h.length, t.length - 1); n >= 2; n--) {
+            int letters = 0;
+            boolean same = true;
+            for (int k = 0; k < n && same; k++) {
+                String x = flat(h[h.length - n + k]);
+                same = !x.isEmpty() && x.equals(flat(t[k]));
+                letters += x.length();
+            }
+            if (same && letters >= 6) return n;
+        }
+        return 0;
+    }
+
+    private static String lineText(Text.Line line, Bitmap img) {
+        List<Text.Element> es = line.getElements();
+        StringBuilder b = new StringBuilder();
+        boolean any = false;
+        for (int i = 0; i < es.size(); i++) {
+            String t = tilde(line, i, img);
+            any |= !t.isEmpty();
+            List<Trim> ws = words(es.get(i), img);
+            for (int k = 0; k < ws.size(); k++) {
+                Trim tr = ws.get(k);
+                any |= tr.cut;
+                if (tr.text.isEmpty()) continue;
+                if (b.length() > 0) b.append(' ');
+                b.append(tr.text);
+                if (k == ws.size() - 1) b.append(t);
+            }
+        }
+        return any ? b.toString() : line.getText();
+    }
+
+    static final class Trim {
+        String text;
+        Rect box;
+        boolean cut;
+    }
+
+    static boolean wall(Bitmap img, Rect a, Rect b) {
+        if (img == null) return false;
+        int x0 = Math.max(0, Math.min(a.right, b.right) + 1);
+        int x1 = Math.min(img.getWidth() - 1, Math.max(a.left, b.left) - 1);
+        if (x1 - x0 < 1) return false;
+        int top = Math.min(a.top, b.top);
+        int bot = Math.max(a.bottom, b.bottom);
+        int reach = Math.max(2, (bot - top) / 2);
+        int y0 = Math.max(0, top - reach);
+        int y1 = Math.min(img.getHeight() - 1, bot + reach);
+        int span = y1 - y0 + 1;
+        if (span < 6) return false;
+        for (int x = x0; x <= x1; x++) {
+            int dark = 0;
+            for (int y = y0; y <= y1; y++) {
+                int c = img.getPixel(x, y);
+                int l = (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10;
+                if (l < 100) dark++;
+            }
+            if (dark >= span * 0.85f) return true;
+        }
+        return false;
+    }
+
+    static Rect inked(Bitmap img, Rect r) {
+        if (img == null || r == null) return r;
+        int x0 = Math.max(0, r.left);
+        int x1 = Math.min(img.getWidth() - 1, r.right - 1);
+        int y0 = Math.max(0, r.top);
+        int y1 = Math.min(img.getHeight() - 1, r.bottom - 1);
+        if (x1 <= x0 || y1 <= y0) return r;
+        int need = Math.max(1, (x1 - x0 + 1) / 40);
+        int first = -1;
+        int last = -1;
+        for (int y = y0; y <= y1; y++) {
+            int dark = 0;
+            for (int x = x0; x <= x1 && dark < need; x++) {
+                int c = img.getPixel(x, y);
+                int l = (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10;
+                if (l < 110) dark++;
+            }
+            if (dark >= need) {
+                if (first < 0) first = y;
+                last = y;
+            }
+        }
+        if (first < 0 || last - first < (y1 - y0) / 4) return r;
+        return new Rect(r.left, first, r.right, last + 1);
+    }
+
+    static List<Trim> words(Text.Element e, Bitmap img) {
+        Trim one = new Trim();
+        one.text = e.getText().trim();
+        one.box = e.getBoundingBox();
+        List<Trim> single = new ArrayList<>(java.util.Collections.singletonList(one));
+        List<Text.Symbol> ss;
+        try {
+            ss = e.getSymbols();
+        } catch (RuntimeException x) {
+            return single;
+        }
+        if (ss == null || ss.size() < 2 || one.box == null || ss.size() != one.text.length()) return single;
+        for (Text.Symbol y : ss) if (y.getBoundingBox() == null) return single;
+        int h = one.box.height();
+        int from = 0;
+        int to = ss.size();
+        if (ss.size() >= 4) {
+            for (int k = 1; k <= 2 && k < ss.size() - 2; k++) {
+                int g = ss.get(ss.size() - k).getBoundingBox().left - ss.get(ss.size() - k - 1).getBoundingBox().right;
+                if (g >= h) {
+                    to = ss.size() - k;
+                    break;
+                }
+            }
+            for (int k = 1; k <= 2 && k < to - 2; k++) {
+                int g = ss.get(k).getBoundingBox().left - ss.get(k - 1).getBoundingBox().right;
+                if (g >= h) {
+                    from = k;
+                    break;
+                }
+            }
+        }
+        boolean cut = from > 0 || to < ss.size();
+        if (cut) Trace.log("  OCR stray mark cut: %s -> %s", Trace.q(one.text), Trace.q(one.text.substring(from, to)));
+        List<Integer> hs = new ArrayList<>();
+        for (int k = from; k < to; k++) if (Character.isLetterOrDigit(one.text.charAt(k))) hs.add(ss.get(k).getBoundingBox().height());
+        java.util.Collections.sort(hs);
+        int hm = hs.isEmpty() ? h : Math.max(1, hs.get(hs.size() / 2));
+        List<Trim> out = new ArrayList<>();
+        int start = from;
+        for (int k = from + 1; k <= to; k++) {
+            boolean end = k == to;
+            if (!end) {
+                Rect pa = ss.get(k - 1).getBoundingBox();
+                Rect pb = ss.get(k).getBoundingBox();
+                int g = pb.left - pa.right;
+                end = g >= hm * 1.5f || g >= 3 && wall(img, pa, pb);
+            }
+            if (!end) continue;
+            Trim t = new Trim();
+            t.text = one.text.substring(start, k);
+            for (int q = start; q < k; q++) {
+                Rect r = ss.get(q).getBoundingBox();
+                if (t.box == null) t.box = new Rect(r);
+                else t.box.union(r);
+            }
+            t.cut = cut || out.size() > 0 || k < to;
+            t.box = inked(img, t.box);
+            out.add(t);
+            start = k;
+        }
+        if (out.size() > 1) Trace.log("  OCR word split at wide gap: %s", Trace.q(one.text));
+        if (out.isEmpty()) return single;
+        if (out.size() == 1 && !cut) {
+            out.get(0).text = one.text;
+        }
+        return out;
+    }
+
+    static String tilde(Text.Line line, int i, Bitmap img) {
+        if (img == null || Math.abs(line.getAngle()) > 10f) return "";
+        List<Text.Element> es = line.getElements();
+        Text.Element e = es.get(i);
+        Rect eb = e.getBoundingBox();
+        String t = e.getText().trim();
+        if (eb == null || t.isEmpty() || !Character.isLetter(t.charAt(t.length() - 1))) return "";
+        int h = eb.height();
+        if (h < 10) return "";
+        int x0 = Math.max(0, eb.left);
+        int x1 = Math.min(img.getWidth() - 1, eb.right + Math.round(h * 1.2f));
+        if (i + 1 < es.size() && es.get(i + 1).getBoundingBox() != null) x1 = Math.min(x1, es.get(i + 1).getBoundingBox().left - 1);
+        int y0 = Math.max(0, eb.top);
+        int y1 = Math.min(img.getHeight() - 1, eb.bottom);
+        int w = x1 - x0 + 1;
+        int hh = y1 - y0 + 1;
+        if (w < 4 || hh < 10) return "";
+        int[] px = new int[w * hh];
+        img.getPixels(px, 0, w, x0, y0, w, hh);
+        int band = Math.round(hh * 0.27f);
+        int[] kind = new int[w];
+        float[] mid = new float[w];
+        int[] thick = new int[w];
+        for (int x = 0; x < w; x++) {
+            int n = 0;
+            long sum = 0;
+            boolean edge = false;
+            for (int y = 0; y < hh; y++) {
+                int c = px[y * w + x];
+                int l = ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10;
+                if (l >= 100) continue;
+                n++;
+                sum += y;
+                if (y < band || y >= hh - band) edge = true;
+            }
+            kind[x] = n == 0 ? 0 : edge ? 2 : 1;
+            mid[x] = n == 0 ? 0 : (float) sum / n;
+            thick[x] = n;
+        }
+        int r = w - 1;
+        while (r >= 0 && kind[r] == 0) r--;
+        if (r < 0 || kind[r] != 1) return "";
+        int l = r;
+        while (l > 0 && kind[l - 1] == 1) l--;
+        int gap = 0;
+        int k = l - 1;
+        while (k >= 0 && kind[k] == 0) {
+            gap++;
+            k--;
+        }
+        if (k < 0 || kind[k] != 2 || gap > h * 0.6f) return "";
+        int span = r - l + 1;
+        if (span < h * 0.4f || span > h * 1.6f) return "";
+        float lo = Float.MAX_VALUE;
+        float hi = -Float.MAX_VALUE;
+        for (int x = l; x <= r; x++) {
+            if (thick[x] > hh * 0.4f) return "";
+            lo = Math.min(lo, mid[x]);
+            hi = Math.max(hi, mid[x]);
+        }
+        if (hi - lo < hh * 0.1f) return "";
+        Trace.log("  OCR tilde after %s", Trace.q(t));
+        return "~";
     }
 
     private static final java.util.regex.Pattern CJK = java.util.regex.Pattern.compile("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]");
@@ -1606,7 +2044,10 @@ public final class BubbleTranslator {
             t = Tasks.await(recognizer(from).process(InputImage.fromBitmap(region.crop, 0)), 20, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable c = e.getCause();
-            if (c instanceof MlKitException && ((MlKitException) c).getErrorCode() == MlKitException.UNAVAILABLE) throw new Failure(NOT_READY, "model");
+            if (c instanceof MlKitException && ((MlKitException) c).getErrorCode() == MlKitException.UNAVAILABLE) {
+                ensureModule(recognizer(from), from);
+                throw new Failure(NOT_READY, "model");
+            }
             throw new IOException(c);
         } catch (Exception e) {
             throw new IOException(e);
@@ -1703,40 +2144,6 @@ public final class BubbleTranslator {
         }
     }
 
-
-    private static String jpeg(Bitmap b, int max, int quality) {
-        int side = Math.max(b.getWidth(), b.getHeight());
-        Bitmap use = b;
-        if (side > max) {
-            float f = max / (float) side;
-            use = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * f)), Math.max(1, Math.round(b.getHeight() * f)), true);
-        }
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        use.compress(Bitmap.CompressFormat.JPEG, quality, out);
-        if (use != b) use.recycle();
-        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
-    }
-
-    private static JsonObject image(Bitmap b) {
-        return image(b, 512, 82);
-    }
-
-    private static JsonObject image(Bitmap b, int max, int quality) {
-        JsonObject data = new JsonObject();
-        data.put("mime_type", "image/jpeg");
-        data.put("data", jpeg(b, max, quality));
-        JsonObject part = new JsonObject();
-        part.put("inline_data", data);
-        return part;
-    }
-
-    private static JsonObject text(String t) {
-        JsonObject part = new JsonObject();
-        part.put("text", t);
-        return part;
-    }
-
-    public static volatile boolean hidden;
 
     private static String request(String url) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

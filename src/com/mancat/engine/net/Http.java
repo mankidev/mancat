@@ -50,56 +50,13 @@ public final class Http {
     private static final ThreadLocal<Boolean> QUIET = new ThreadLocal<Boolean>();
     private static final long MAX_COOLDOWN_MS = 300000;
 
-    public interface Solver {
-        boolean solve(String url, boolean interactive);
-    }
-
-    private static volatile Solver solver;
     private static final ConcurrentHashMap<String, Long> SOLVED = new ConcurrentHashMap<String, Long>();
     private static final ConcurrentHashMap<String, Long> DECLINED = new ConcurrentHashMap<String, Long>();
-    private static final ConcurrentHashMap<String, Object> SOLVING = new ConcurrentHashMap<String, Object>();
     private static final long DECLINE_MS = 10000;
 
     private static final ConcurrentHashMap<String, String> HOST_AGENTS = new ConcurrentHashMap<String, String>();
     private static volatile String userAgent = DEFAULT_UA;
     private static volatile String acceptLanguage = "tr-TR,tr;q=0.9,en;q=0.8";
-
-    public static void setSolver(Solver s) {
-        solver = s;
-    }
-
-    public static String userAgent() {
-        return userAgent;
-    }
-
-    public static void importCookies(String url, String header) {
-        if (header == null || header.isEmpty()) return;
-        URI uri;
-        try {
-            uri = URI.create(url);
-        } catch (IllegalArgumentException e) {
-            return;
-        }
-        String host = uri.getHost();
-        if (host == null) return;
-        for (String part : header.split(";")) {
-            int eq = part.indexOf('=');
-            if (eq <= 0) continue;
-            java.net.HttpCookie cookie = new java.net.HttpCookie(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
-            cookie.setDomain(host);
-            cookie.setPath("/");
-            cookie.setVersion(0);
-            COOKIES.getCookieStore().add(URI.create(uri.getScheme() + "://" + host + "/"), cookie);
-        }
-    }
-
-    public static void forgetDecline(String host) {
-        if (host != null) DECLINED.remove(host.toLowerCase());
-    }
-
-    public static void setHostUserAgent(String domain, String ua) {
-        HOST_AGENTS.put(domain.toLowerCase(), ua);
-    }
 
     private static String agentFor(String host) {
         if (!HOST_AGENTS.isEmpty() && host != null) {
@@ -111,54 +68,12 @@ public final class Http {
         return userAgent;
     }
 
-    public static void setDefaultUserAgent(String ua) {
-        if (ua != null && !ua.isEmpty()) userAgent = ua;
-    }
-
-    public static void setAcceptLanguage(String value) {
-        if (value != null && !value.isEmpty()) acceptLanguage = value;
-    }
-
-    public static Map<String, Integer> requestCounts() {
-        Map<String, Integer> out = new java.util.TreeMap<String, Integer>();
-        for (Map.Entry<String, AtomicInteger> e : COUNTS.entrySet()) out.put(e.getKey(), e.getValue().get());
-        return out;
-    }
-
-    public static long bytesReceived() {
-        return BYTES.get();
-    }
-
-    public static void resetCounts() {
-        COUNTS.clear();
-        BYTES.set(0);
-    }
-
     private int connectTimeoutMs = 20000;
     private int readTimeoutMs = 30000;
     private int retries = 2;
 
-    public Http timeouts(int connectMs, int readMs) {
-        this.connectTimeoutMs = connectMs;
-        this.readTimeoutMs = readMs;
-        return this;
-    }
-
-    public Http retries(int n) {
-        this.retries = n;
-        return this;
-    }
-
-    public static void clearCookies() {
-        COOKIES.getCookieStore().removeAll();
-    }
-
     public static void setRateLimit(String host, int permits, long periodMs) {
         GATES.put(host.toLowerCase(), new Gate(permits, periodMs, CONNECTIONS_PER_HOST));
-    }
-
-    public static void setLimits(String host, int permits, long periodMs, int connections) {
-        GATES.put(host.toLowerCase(), new Gate(permits, periodMs, connections));
     }
 
     public Response get(String url, Map<String, String> headers) throws IOException {
@@ -224,7 +139,7 @@ public final class Http {
             try {
                 long sentAt = System.currentTimeMillis();
                 Response r = once(req);
-                if (r.isChallenge()) return solveAndRetry(req, r, sentAt);
+                if (r.isChallenge()) return r;
                 if (r.code == 429 || r.code == 503) {
                     coolDown(r);
                     return r;
@@ -244,32 +159,6 @@ public final class Http {
             }
         }
         throw last != null ? last : new IOException("request failed: " + req.url);
-    }
-
-    private Response solveAndRetry(Request req, Response r, long sentAt) throws IOException {
-        Solver s = solver;
-        if (s == null || req.background || req.image) return r;
-        String host = new URL(r.url).getHost().toLowerCase();
-        Object lock = SOLVING.get(host);
-        if (lock == null) {
-            SOLVING.putIfAbsent(host, new Object());
-            lock = SOLVING.get(host);
-        }
-        synchronized (lock) {
-            Long solved = SOLVED.get(host);
-            if (solved == null || solved < sentAt) {
-                Long declined = DECLINED.get(host);
-                if (declined != null && declined > System.currentTimeMillis()) return r;
-                if (!s.solve(r.url, !req.quiet && QUIET.get() == null)) {
-                    DECLINED.put(host, System.currentTimeMillis() + DECLINE_MS);
-                    return r;
-                }
-                SOLVED.put(host, System.currentTimeMillis());
-            }
-        }
-        Response again = once(req);
-        if (again.isChallenge()) DECLINED.put(host, System.currentTimeMillis() + DECLINE_MS);
-        return again;
     }
 
     private static void coolDown(Response r) {
@@ -325,11 +214,6 @@ public final class Http {
                 throw new IOException("local address blocked: " + host);
             }
         }
-    }
-
-    public static void quietThread(boolean on) {
-        if (on) QUIET.set(Boolean.TRUE);
-        else QUIET.remove();
     }
 
     private static Gate gate(String host, boolean image) {
@@ -451,6 +335,7 @@ public final class Http {
             byte[] buf = new byte[16384];
             int n;
             while ((n = in.read(buf)) > 0) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted");
                 out.write(buf, 0, n);
                 if (limit > 0 && out.size() >= limit) break;
                 if (out.size() > MAX_BODY_BYTES) throw new IOException("response body too large");
@@ -529,16 +414,6 @@ public final class Http {
             return this;
         }
 
-        public Request quiet() {
-            this.quiet = true;
-            return this;
-        }
-
-        public Request background() {
-            this.background = true;
-            return this;
-        }
-
         public Request image() {
             this.image = true;
             return this;
@@ -560,10 +435,6 @@ public final class Http {
                 sb.append(urlEncode(e.getKey())).append('=').append(urlEncode(e.getValue()));
             }
             return body(sb.toString().getBytes(Charsets.UTF_8), "application/x-www-form-urlencoded");
-        }
-
-        public Request json(String body) {
-            return body(body.getBytes(Charsets.UTF_8), "application/json");
         }
 
         public Request body(byte[] data, String type) {

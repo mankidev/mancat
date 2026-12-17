@@ -5,6 +5,10 @@ import java.util.Locale;
 
 public final class TitleMatch {
 
+    private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
+    private static final java.util.regex.Pattern NON_WORD = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static final java.util.regex.Pattern SPACES = java.util.regex.Pattern.compile("\\s+");
+
     private TitleMatch() {
     }
 
@@ -13,21 +17,9 @@ public final class TitleMatch {
         String s = title.toLowerCase(Locale.ROOT)
             .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
             .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c');
-        s = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        s = s.replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
-        return s.replaceAll("\\s+", " ");
-    }
-
-    public static double similarity(String a, String b) {
-        String x = normalize(a);
-        String y = normalize(b);
-        if (x.isEmpty() || y.isEmpty()) return 0;
-        if (x.equals(y)) return 1;
-        String shorter = x.length() <= y.length() ? x : y;
-        String longer = shorter == x ? y : x;
-        if (shorter.length() >= 6 && longer.startsWith(shorter + " ")) return 0.9;
-        int d = distance(x, y);
-        return 1.0 - (double) d / Math.max(x.length(), y.length());
+        s = MARKS.matcher(Normalizer.normalize(s, Normalizer.Form.NFD)).replaceAll("");
+        s = NON_WORD.matcher(s).replaceAll(" ").trim();
+        return SPACES.matcher(s).replaceAll(" ");
     }
 
     private static int distance(String a, String b) {
@@ -89,10 +81,6 @@ public final class TitleMatch {
         return 1.0 - (double) distance(a, b) / Math.max(a.length(), b.length());
     }
 
-    public static double nameSimilarity(String a, String b) {
-        return Math.max(similarity(a, b), similarity(sortedWords(a), sortedWords(b)));
-    }
-
     private static String sortedWords(String s) {
         String[] words = normalize(s).split(" ");
         java.util.Arrays.sort(words);
@@ -102,14 +90,5 @@ public final class TitleMatch {
             sb.append(w);
         }
         return sb.toString();
-    }
-
-    public static String slugTitle(String url) {
-        if (url == null) return "";
-        String path = url.replaceAll("[?#].*$", "").replaceAll("/+$", "");
-        int slash = path.lastIndexOf('/');
-        String slug = slash >= 0 ? path.substring(slash + 1) : path;
-        slug = slug.replaceAll("\\.html?$", "").replaceAll("-\\d+$", "");
-        return slug.replace('-', ' ').replace('_', ' ').trim();
     }
 }

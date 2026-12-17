@@ -102,11 +102,6 @@ public final class PageView extends View {
         return new android.graphics.RectF(m[1] + box.left * m[0], m[2] + box.top * m[0], m[1] + box.right * m[0], m[2] + box.bottom * m[0]);
     }
 
-    public float viewBottom(android.graphics.Rect box) {
-        float[] m = mapping();
-        return m[2] + box.bottom * m[0];
-    }
-
     private float[] mapping() {
         float scale = (float) getWidth() / tiles.width;
         float x0 = 0;

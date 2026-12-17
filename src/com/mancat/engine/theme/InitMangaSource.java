@@ -59,11 +59,6 @@ public class InitMangaSource extends BaseSource {
         return listing(info.cfg("popularUrlSlug", dir()), page);
     }
 
-    @Override
-    public MangaPage latest(int page) throws IOException {
-        return listing(info.cfg("latestUrlSlug", "son-guncellemeler"), page);
-    }
-
     private MangaPage listing(String slug, int page) throws IOException {
         String url = info.baseUrl + "/" + slug + "/" + (page == 1 ? "" : "page/" + page + "/");
         Element doc = fetchDoc(url);

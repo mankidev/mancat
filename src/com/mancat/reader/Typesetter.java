@@ -59,20 +59,17 @@ public final class Typesetter {
     private static final float INF = 1e9f;
     private static final String VOWELS = "aeıioöuüâîûAEIİOÖUÜÂÎÛ";
 
-    public static final String[] FONTS = {"qrames-tr", "qrames-tr", "qrames-tr-italic", "qrames-tr-italic",
-            "mali-semibold", "sriracha", "comicrelief-bold", "anton",
-            "pangolin", "barlowcondensed-semibold", "oranienbaum", "bigshoulders-bold"};
+    public static final String[] FONTS = {"lettering-tr", "lettering-tr", "lettering-tr-italic", "lettering-tr-italic",
+            "sriracha", "anton", "comicneue-tr-bold", "barlowcondensed-semibold", "oranienbaum", "bigshoulders-bold", "notosans"};
     static float[][] STATS = {
             {1.014f, 0.159f, 0.939f, 0.151f, 0f},
             {1.017f, 0.101f, 0.887f, 0.090f, 0f},
             {1.016f, 0.161f, 0.942f, 0.144f, 9.9f},
             {1.019f, 0.100f, 0.685f, 0.088f, 9.4f},
-            {0.984f, 0.180f, 0.817f, 0.145f, 0f},
             {0.895f, 0.182f, 0.857f, 0.144f, 0f},
-            {0.964f, 0.197f, 0.974f, 0.175f, 0f},
             {0.552f, 0.200f, 0.743f, 0.194f, 0f}};
 
-    private static final int ANTON = 7;
+    private static final int ANTON = 5;
     private static final int WILD_LAST = 3;
     private static final int SAFE = 6;
 
@@ -94,7 +91,7 @@ public final class Typesetter {
         return l == null || l.isEmpty() ? com.mancat.app.L.locale() : java.util.Locale.forLanguageTag(l);
     }
     private static final int LOUD = 2;
-    private static final int SRIRACHA = 5;
+    private static final int SRIRACHA = 4;
     private static final float BIG = 1.5f;
 
     public static volatile Typeface[] faces;
@@ -167,6 +164,7 @@ public final class Typesetter {
     }
 
     static List<BubbleTranslator.Spot> apply(Tiles t, List<BubbleTranslator.Spot> spots) {
+        if (faces == null) Fonts.await(20000);
         Typeface[] fs = faces;
         if (fs == null || spots.isEmpty()) return spots;
         Bitmap[] soft = new Bitmap[t.parts.size()];
@@ -189,6 +187,10 @@ public final class Typesetter {
             if (b != null) pre.put(box, b);
         });
         List<Job> jobs = new ArrayList<>();
+        for (Rect box : wanted) {
+            Bubble b = pre.get(box);
+            if (b != null) locate(jobs, b, box);
+        }
         for (BubbleTranslator.Spot s : spots) {
             String text = s.text == null ? "" : s.text.trim();
             if (text.isEmpty() && !s.keep) continue;
@@ -331,7 +333,7 @@ public final class Typesetter {
         for (Cell c : j.cells) {
             if (c.piece.keep) continue;
             if (c.s0 <= 0) c.s0 = ref;
-            int top = j.free ? Math.max(Math.round(ref * 0.6f), Math.min(c.s0, Math.round(ref * 2.2f))) : Math.max(ref, Math.min(c.s0, Math.round(ref * 1.15f)));
+            int top = j.free ? Math.max(Math.round(ref * 0.6f), Math.min(c.s0, Math.round(ref * 2.2f))) : c.s0 >= ref * 1.4f ? Math.min(Math.round(c.s0 * 0.95f), Math.round(ref * 2.2f)) : Math.max(ref, Math.min(c.s0, Math.round(ref * 1.15f)));
             int low = Math.max(6, Math.round(top * 0.7f));
             c.lay = layout(j.b, c, c.text, paint, top, low, c.pitch > 0 ? c.pitch / Math.max(1, c.s0) : 0);
             if (c.lay == null) c.lay = layout(j.b, c, c.text, paint, low - 1, Math.max(6, Math.round(top * 0.5f)), c.pitch > 0 ? c.pitch / Math.max(1, c.s0) : 0);
@@ -493,6 +495,13 @@ public final class Typesetter {
         r[3] = Math.max(r[3], q[3]);
     }
 
+    private static int sat(int c) {
+        int r = c >> 16 & 255;
+        int gg = c >> 8 & 255;
+        int bb = c & 255;
+        return Math.max(r, Math.max(gg, bb)) - Math.min(r, Math.min(gg, bb));
+    }
+
     private static Job free(Tiles t, Bitmap[] soft, BubbleTranslator.Spot s, String text, int ref, List<Job> done) {
         int grow0 = Math.round(t.width * 0.02f);
         Rect box = new Rect(Math.max(0, s.box.left - grow0), Math.max(0, s.box.top - grow0), Math.min(t.width, s.box.right + grow0), Math.min(t.height, s.box.bottom + grow0));
@@ -545,8 +554,15 @@ public final class Typesetter {
                 }
             }
         }
+        int[] satHist = new int[256];
+        int satN = 0;
+        for (int i = 0; i < n; i++) if (inBox[i] && g[i] >= bg - 10) {
+            satHist[sat(px[i])]++;
+            satN++;
+        }
+        int bgSat = satN > 0 ? percentile(satHist, satN, 0.5f) : 0;
         boolean[] ink = new boolean[n];
-        for (int i = 0; i < n; i++) ink[i] = dark ? g[i] > lightCut : g[i] < bg - 90;
+        for (int i = 0; i < n; i++) ink[i] = dark ? g[i] > lightCut : g[i] < bg - 90 || g[i] < bg - 40 && sat(px[i]) - bgSat > 55;
         int[] lab = new int[n];
         int cnt = label8(ink, sw, sh, lab, 3);
         int[][] bb = new int[cnt + 1][];
@@ -858,6 +874,36 @@ public final class Typesetter {
             total++;
         }
         int bg = percentile(hist, total, 0.85f);
+        int peak = 0;
+        int peakN = -1;
+        for (int v = 0; v < 256; v++) {
+            int c = 0;
+            for (int k = Math.max(0, v - 4); k <= Math.min(255, v + 4); k++) c += hist[k];
+            if (c > peakN) {
+                peakN = c;
+                peak = v;
+            }
+        }
+        if (peak >= 150 && peak < bg - 30 && peakN >= total * 0.3f) bg = peak;
+        int rp = Math.max(4, Math.min(bx1 - bx0, by1 - by0) / 5);
+        int[] around = new int[256];
+        int an = 0;
+        for (int y = Math.max(0, by0 - rp); y < Math.min(h, by1 + rp); y++) for (int x = Math.max(0, bx0 - rp); x < Math.min(w, bx1 + rp); x++) {
+            if (x >= bx0 && x < bx1 && y >= by0 && y < by1) continue;
+            around[g[y * w + x]]++;
+            an++;
+        }
+        int aPeak = 0;
+        int aN = -1;
+        for (int v = 0; v < 256; v++) {
+            int c = 0;
+            for (int k = Math.max(0, v - 4); k <= Math.min(255, v + 4); k++) c += around[k];
+            if (c > aN) {
+                aN = c;
+                aPeak = v;
+            }
+        }
+        if (an > 0 && aPeak >= 150 && Math.abs(aPeak - bg) > 30 && aN >= an * 0.6f) bg = aPeak;
         boolean darkBox = false;
         if (bg >= 150 && percentile(hist, total, 0.5f) < 100) {
             int pad = Math.max(3, Math.min(bx1 - bx0, by1 - by0) / 6);
@@ -1431,6 +1477,23 @@ public final class Typesetter {
             c.tx1 = Math.max(c.tx1, st[2] + 1);
             c.ty1 = Math.max(c.ty1, st[3] + 1);
         }
+        if (!c.piece.boxes.isEmpty()) {
+            int ox0 = w, oy0 = h, ox1 = 0, oy1 = 0;
+            for (Rect r : c.piece.boxes) {
+                ox0 = Math.min(ox0, Math.max(0, r.left - b.ox));
+                oy0 = Math.min(oy0, Math.max(0, r.top - b.oy));
+                ox1 = Math.max(ox1, Math.min(w, r.right - b.ox));
+                oy1 = Math.max(oy1, Math.min(h, r.bottom - b.oy));
+            }
+            if (ox1 > ox0 && oy1 > oy0) {
+                int padY = Math.max(4, (oy1 - oy0) / 4);
+                int padX = Math.max(4, (ox1 - ox0) / 4);
+                if (c.ty0 < oy0 - padY) c.ty0 = oy0;
+                if (c.ty1 > oy1 + padY) c.ty1 = oy1;
+                if (c.tx0 < ox0 - padX) c.tx0 = ox0;
+                if (c.tx1 > ox1 + padX) c.tx1 = ox1;
+            }
+        }
         if (big.isEmpty()) {
             c.cap = -1;
             return;
@@ -1537,7 +1600,7 @@ public final class Typesetter {
         if ("comic".equals(cls) && !upper) cls = "rounded";
         String t = source.trim();
         if (t.startsWith("[") && t.endsWith("]")) cls = "condensed";
-        String name = "italic".equals(cls) ? "qrames-tr-italic" : "comic".equals(cls) ? "comicrelief-bold" : "rounded".equals(cls) || "hand".equals(cls) ? "pangolin"
+        String name = "italic".equals(cls) ? "lettering-tr-italic" : "comic".equals(cls) ? "comicneue-tr-bold"
                 : "condensed".equals(cls) ? "bigshoulders-bold" : "serif".equals(cls) ? "oranienbaum" : null;
         if (name == null) return;
         int f = Arrays.asList(FONTS).indexOf(name);
@@ -1562,8 +1625,8 @@ public final class Typesetter {
     }
 
     private static int allowed(int f, boolean slant) {
-        if (strip && f <= WILD_LAST) return SAFE;
-        if (f == SRIRACHA) return slant && !strip ? WILD_LAST : SAFE;
+        if (f == SRIRACHA) return slant ? WILD_LAST : strip ? 0 : SAFE;
+        if (f == 1 || f == LOUD && !slant) return 0;
         return f;
     }
 
@@ -1675,8 +1738,8 @@ public final class Typesetter {
         return new float[]{width, weight, lean, cap, caps ? 1 : 0, narrow, aspects.size(), rows};
     }
 
-    private static final String[] CANDIDATES = {"qrames-tr", "qrames-tr-italic", "comicrelief-bold", "pangolin", "bigshoulders-bold",
-            "oranienbaum", "mali-semibold", "anton", "barlowcondensed-semibold"};
+    private static final String[] CANDIDATES = {"lettering-tr", "lettering-tr-italic", "bigshoulders-bold",
+            "oranienbaum", "anton", "barlowcondensed-semibold", "notosans"};
 
     static float[] sample(Typeface face, String source, int cap, int rows) {
         String text = source.replace('\n', ' ').replaceAll("\\s+", " ").trim();
@@ -1761,6 +1824,7 @@ public final class Typesetter {
         for (String name : CANDIDATES) {
             int f = Arrays.asList(FONTS).indexOf(name);
             if (f < 0 || f >= fs.length || fs[f] == null) continue;
+            if (name.equals("notosans") && ft[4] > 0) continue;
             float[] s;
             try {
                 s = sample(fs[f], source, cap, rows);
@@ -1967,6 +2031,29 @@ public final class Typesetter {
         return lab[iy * w + ix];
     }
 
+    private static boolean oneColumn(Bubble b, Cell c, int[] lab, int w, int h) {
+        List<Rect> rs = new ArrayList<>(c.piece.boxes);
+        if (rs.size() < 2) return false;
+        rs.sort((p, q) -> Integer.compare(p.top, q.top));
+        List<Integer> gaps = new ArrayList<>();
+        for (int i = 1; i < rs.size(); i++) gaps.add(rs.get(i).top - rs.get(i - 1).bottom);
+        List<Integer> sorted = new ArrayList<>(gaps);
+        java.util.Collections.sort(sorted);
+        int usual = Math.max(2, sorted.get(sorted.size() / 2));
+        for (int i = 1; i < rs.size(); i++) {
+            Rect a = rs.get(i - 1);
+            Rect z = rs.get(i);
+            int la = labelAt(lab, w, h, a.exactCenterX() - b.ox, a.exactCenterY() - b.oy);
+            int lz = labelAt(lab, w, h, z.exactCenterX() - b.ox, z.exactCenterY() - b.oy);
+            if (la <= 0 || lz <= 0 || la == lz) continue;
+            int shared = Math.min(a.right, z.right) - Math.max(a.left, z.left);
+            if (shared < Math.min(a.width(), z.width()) / 2) return false;
+            if (gaps.get(i - 1) > usual * 1.8f + Math.min(a.height(), z.height()) * 0.3f) return false;
+        }
+        Trace.log("  lobes not split, text runs as one column: %s", Trace.q(c.piece.text));
+        return true;
+    }
+
     private static List<Cell> lobes(Bubble b, Cell c) {
         List<Cell> one = java.util.Collections.singletonList(c);
         int w = b.w;
@@ -2002,6 +2089,7 @@ public final class Typesetter {
                     } else shares.set(at, shares.get(at) + c.piece.lens.get(i));
                 }
                 if (chosen.size() < 2) continue;
+                if (oneColumn(b, c, lab, w, h)) continue;
             } else {
                 int[] per = new int[cnt + 1];
                 int[] topY = new int[cnt + 1];
@@ -2791,10 +2879,10 @@ public final class Typesetter {
     }
 
     @SuppressWarnings("unchecked")
-    private static Lay fitAt(float[] dist, int w, int h, String text, Paint paint, int size, int cx, int cy, boolean hyphen, float pitch, float room) {
+    private static Lay fitAt(float[] dist, int w, int h, String text, Paint paint, int size, int cx, int cy, boolean hyphen, float pitch, float room, float air, float wide) {
         paint.setTextSize(size);
         Paint.FontMetrics fm = paint.getFontMetrics();
-        String ink = text.replaceAll("\\s+", "");
+        String ink = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replaceAll("[\\p{M}\\s]+", "");
         Rect ib = new Rect();
         if (!ink.isEmpty()) paint.getTextBounds(ink, 0, ink.length(), ib);
         float asc = Math.min(-fm.ascent, Math.max(size * 0.5f, -ib.top));
@@ -2818,7 +2906,7 @@ public final class Typesetter {
             widest = Math.max(widest, textWidth(paint, wd));
             if (wd.length() > 1 && wd.endsWith("-") && Character.isLetter(wd.charAt(wd.length() - 2))) joints.add(wd);
         }
-        float shape = Math.max(widest * 1.05f, (float) Math.sqrt(2.0 * textWidth(paint, text.trim()) * lh));
+        float shape = Math.max(widest * 1.05f, Math.max((float) Math.sqrt(3.0 * textWidth(paint, text.trim()) * lh), wide));
         for (int pass = 0; pass < 2 && best == null; pass++)
         for (int n = 1; n < 16; n++) {
             int top = cy - Math.floorDiv(n * lh, 2);
@@ -2837,6 +2925,12 @@ public final class Typesetter {
                 centers[k] = (sp[0] + sp[1]) / 2f;
                 sl[k] = sp[0];
                 sr[k] = sp[1];
+            }
+            int gap = Math.round(lh * air);
+            if (ok && gap > 0) {
+                int a0 = top + off;
+                int b1 = top + (n - 1) * lh + off + inkH;
+                if (span(dist, w, h, m2, a0 - gap, a0, cx) == null || span(dist, w, h, m2, b1, b1 + gap, cx) == null) ok = false;
             }
             if (!ok) {
                 if (n > toks.size()) break;
@@ -2924,26 +3018,62 @@ public final class Typesetter {
             for (int yy : ys) for (int xx : xs) room = Math.min(room, dist[yy * w + xx]);
         }
         room = room >= INF ? 0 : (float) Math.sqrt(room);
-        int cy = Math.round((j.ty0 + j.ty1) / 2f * 0.5f + (float) sy / cnt * 0.5f);
         int cx = Math.round((j.tx0 + j.tx1) / 2f * 0.5f + (float) sx / cnt * 0.5f);
-        Lay got = fitBoth(dist, w, h, text, paint, topSize, lowSize, cx, cy, pitch, room);
-        if (room <= 0 || got != null && got.size >= topSize * 0.9f) return got;
-        Lay wider = fitBoth(dist, w, h, text, paint, topSize, lowSize, cx, cy, pitch, room * 0.5f);
-        if (wider != null && (got == null || wider.size >= got.size * 1.08f)) return wider;
+        int cy = Math.round((j.ty0 + j.ty1) / 2f * 0.5f + (float) sy / cnt * 0.5f);
+        int ty = Math.max(0, Math.min(h - 1, Math.round((j.ty0 + j.ty1) / 2f)));
+        int reach = Math.max(1, (j.tx1 - j.tx0) / 4);
+        List<Float> mids = new ArrayList<>();
+        for (int x = cx - reach; x <= cx + reach; x += Math.max(1, reach / 4)) {
+            if (x < 0 || x >= w || !j.area[ty * w + x]) continue;
+            int a = ty;
+            int z = ty;
+            while (a > 0 && j.area[(a - 1) * w + x]) a--;
+            while (z < h - 1 && j.area[(z + 1) * w + x]) z++;
+            mids.add((a + z) / 2f);
+        }
+        if (!mids.isEmpty()) {
+            java.util.Collections.sort(mids);
+            cy = Math.round(mids.get(mids.size() / 2));
+        }
+        int oy = Math.round((j.ty0 + j.ty1) / 2f);
+        if (j.ty1 - j.ty0 > 10 && oy >= 0 && oy < h && cx >= 0 && cx < w && j.area[oy * w + cx]) cy = oy;
+        Lay got = fitBoth(dist, w, h, text, paint, topSize, lowSize, cx, cy, pitch, room, j.tx1 - j.tx0);
+        if (!(room <= 0 || got != null && got.size >= topSize * 0.9f)) {
+            Lay wider = fitBoth(dist, w, h, text, paint, topSize, lowSize, cx, cy, pitch, room * 0.5f, j.tx1 - j.tx0);
+            if (wider != null && (got == null || wider.size >= got.size * 1.08f)) got = wider;
+        }
+        if (got != null) {
+            int a0 = h;
+            int z0 = -1;
+            if (cx >= 0 && cx < w) for (int y = 0; y < h; y++) if (j.area[y * w + cx]) {
+                a0 = Math.min(a0, y);
+                z0 = y;
+            }
+            float inkTop = got.top + Math.round((got.lh - got.asc - got.desc) / 2f);
+            float inkBot = got.top + (got.lines.size() - 1) * got.lh + Math.round((got.lh - got.asc - got.desc) / 2f) + got.asc + got.desc;
+            Trace.log("  center y: text %.0f-%.0f (mid %.0f), area %d-%d (mid %d), original %d-%d, chosen %d, %d lines: %s", inkTop, inkBot, (inkTop + inkBot) / 2f, a0, z0, (a0 + z0) / 2, j.ty0, j.ty1, cy, got.lines.size(), Trace.q(text));
+        }
         return got;
     }
 
-    private static Lay fitRange(float[] dist, int w, int h, String text, Paint paint, int topSize, int lowSize, int cx, int cy, boolean hyphen, float pitch, float room) {
+    private static final float AIR = 0.35f;
+
+    private static Lay fitRange(float[] dist, int w, int h, String text, Paint paint, int topSize, int lowSize, int cx, int cy, boolean hyphen, float pitch, float room, float wide) {
+        Lay got = fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, hyphen, pitch, room, AIR, wide);
+        return got != null ? got : fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, hyphen, pitch, room, 0f, wide);
+    }
+
+    private static Lay fitRange(float[] dist, int w, int h, String text, Paint paint, int topSize, int lowSize, int cx, int cy, boolean hyphen, float pitch, float room, float air, float wide) {
         if (lowSize > topSize) return null;
-        Lay got = fitAt(dist, w, h, text, paint, topSize, cx, cy, hyphen, pitch, room);
+        Lay got = fitAt(dist, w, h, text, paint, topSize, cx, cy, hyphen, pitch, room, air, wide);
         if (got != null || lowSize == topSize) return got;
-        got = fitAt(dist, w, h, text, paint, lowSize, cx, cy, hyphen, pitch, room);
+        got = fitAt(dist, w, h, text, paint, lowSize, cx, cy, hyphen, pitch, room, air, wide);
         if (got == null) return null;
         int lo = lowSize;
         int hi = topSize;
         while (hi - lo > 1) {
             int mid = (lo + hi) >>> 1;
-            Lay t = fitAt(dist, w, h, text, paint, mid, cx, cy, hyphen, pitch, room);
+            Lay t = fitAt(dist, w, h, text, paint, mid, cx, cy, hyphen, pitch, room, air, wide);
             if (t != null) {
                 lo = mid;
                 got = t;
@@ -2953,10 +3083,10 @@ public final class Typesetter {
         return got;
     }
 
-    private static Lay fitBoth(float[] dist, int w, int h, String text, Paint paint, int topSize, int lowSize, int cx, int cy, float pitch, float room) {
-        Lay plain = fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, false, pitch, room);
+    private static Lay fitBoth(float[] dist, int w, int h, String text, Paint paint, int topSize, int lowSize, int cx, int cy, float pitch, float room, float wide) {
+        Lay plain = fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, false, pitch, room, wide);
         if (plain != null && (plain.size >= topSize * 0.85f || !text.trim().contains(" "))) return plain;
-        Lay hy = fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, true, pitch, room);
+        Lay hy = fitRange(dist, w, h, text, paint, topSize, lowSize, cx, cy, true, pitch, room, wide);
         if (hy != null && (plain == null || hy.size > plain.size * 1.18f)) return hy;
         return plain != null ? plain : hy;
     }

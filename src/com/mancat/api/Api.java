@@ -1,15 +1,10 @@
 package com.mancat.api;
 
 import com.mancat.app.Prefs;
-import com.mancat.net.Http;
 import com.grack.nanojson.JsonArray;
 import com.grack.nanojson.JsonObject;
-import com.grack.nanojson.JsonParser;
-import com.grack.nanojson.JsonParserException;
 
 import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -90,6 +85,87 @@ public final class Api {
         return out;
     }
 
+    public List<Show> recommendPage(List<Integer> ids, java.util.Set<Integer> skip, boolean[] more) throws IOException {
+        List<Show> out = new ArrayList<>();
+        more[0] = false;
+        if (ids.isEmpty()) return out;
+        JsonObject r = local(() -> cat().dress(cat().recommendPage(ids, prefs.mature(), skip)));
+        JsonArray a = r.getArray("shows");
+        if (a != null) for (int i = 0; i < a.size(); i++) out.add(new Show(a.getObject(i)));
+        more[0] = r.getBoolean("next", false);
+        return out;
+    }
+
+    public java.util.List<com.mancat.local.Trace.Entry> simPool(int id) {
+        try {
+            return cat().simPool(id);
+        } catch (RuntimeException e) {
+            return new java.util.ArrayList<>();
+        }
+    }
+
+    public void dress(java.util.List<com.mancat.local.Trace.Entry> list) {
+        try {
+            cat().dress(list);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    public List<String> muLate(int id) {
+        try {
+            return cat().muLate(id);
+        } catch (RuntimeException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public java.util.List<String[]> weightLog(int id) {
+        try {
+            return cat().weightLog(id);
+        } catch (RuntimeException e) {
+            return new java.util.ArrayList<>();
+        }
+    }
+
+    public java.util.List<String[]> tasteLog(int id) {
+        try {
+            return cat().tasteLog(id);
+        } catch (RuntimeException e) {
+            return new java.util.ArrayList<>();
+        }
+    }
+
+    public int anilistOfMu(int id, boolean network) {
+        try {
+            return cat().anilistOfMu(id, network);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    public List<String> allTags() {
+        try {
+            return cat().allTags();
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public List<String> taste() {
+        try {
+            return cat().taste();
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public List<Show> recommendLast() throws IOException {
+        List<Show> out = new ArrayList<>();
+        JsonArray a = local(() -> cat().dress(cat().recommendLast(prefs.mature()))).getArray("shows");
+        if (a != null) for (int i = 0; i < a.size(); i++) out.add(new Show(a.getObject(i)));
+        return out;
+    }
+
     public List<Show> recommend(List<Integer> ids) throws IOException {
         List<Show> out = new ArrayList<>();
         if (ids.isEmpty()) return out;
@@ -111,10 +187,6 @@ public final class Api {
         return out;
     }
 
-    public List<Show> moreSimilar(int id, int page) throws IOException {
-        return moreSimilar(id, page, false);
-    }
-
     public List<Show> moreSimilar(int id, int page, boolean now) throws IOException {
         List<Show> out = new ArrayList<>();
         JsonArray a = local(() -> cat().dress(now ? cat().moreSimilarNow(id, page) : cat().moreSimilar(id, page))).getArray("shows");
@@ -131,10 +203,31 @@ public final class Api {
         }
     }
 
+    public List<Show> similarSites(int id) throws IOException {
+        JsonObject o = local(() -> cat().similarSites(id));
+        List<Show> out = new ArrayList<>();
+        JsonArray a = o == null ? null : o.getArray("similar");
+        if (a != null) for (int i = 0; i < a.size(); i++) out.add(new Show(a.getObject(i)));
+        return out;
+    }
+
+    public List<String> staleCovers(int id) {
+        List<String> out = new ArrayList<>();
+        try {
+            JsonArray a = local(() -> cat().staleCovers(id)).getArray("covers");
+            if (a != null) for (Object o : a) out.add(String.valueOf(o));
+        } catch (IOException ignored) {
+        }
+        return out;
+    }
+
     public void warmSimilar(int id) {
         synchronized (similarLocks.computeIfAbsent(id, k -> new Object())) {
             try {
-                local(() -> cat().similar(id));
+                local(() -> {
+                    cat().warmSimilar(id);
+                    return null;
+                });
             } catch (Exception ignored) {
             }
         }
@@ -150,6 +243,7 @@ public final class Api {
         a = o.getArray("more");
         if (a != null) for (int i = 0; i < a.size(); i++) wide.add(new Show(a.getObject(i)));
         s.info.similarTrace = o.getString("trace", null);
+        s.info.sitesLater = o.getBoolean("sitesLater", false);
         s.info.fill(near, wide);
         com.mancat.ui.Details.warm(near);
     }
@@ -236,10 +330,6 @@ public final class Api {
         return out.size() == names.size() ? out : names;
     }
 
-    public List<String> listTitles(List<String> names) {
-        return listTitles(names, false);
-    }
-
     public List<String> listTitles(List<String> names, boolean adult) {
         List<String> out = new ArrayList<>();
         try {
@@ -258,10 +348,6 @@ public final class Api {
         JsonArray a = local(() -> cat().covers(id)).getArray("covers");
         if (a != null) for (Object o : a) out.add(String.valueOf(o));
         return out;
-    }
-
-    public Page browse(int page, String query) throws IOException {
-        return browse(page, query, "", "");
     }
 
     public void warmBrowse(List<String[]> asks) {
@@ -286,8 +372,8 @@ public final class Api {
         return p;
     }
 
-    public Page browseRest(int page, String query, String genre) throws IOException {
-        JsonObject o = local(() -> cat().dress(cat().browseRest(page, query, genre, "")));
+    public Page browseRest(int page, String query, String genre, String sort) throws IOException {
+        JsonObject o = local(() -> cat().dress(cat().browseRest(page, query, genre, sort)));
         Page p = new Page();
         JsonArray a = o.getArray("shows");
         if (a != null) for (int i = 0; i < a.size(); i++) p.shows.add(new Show(a.getObject(i)));
@@ -313,10 +399,6 @@ public final class Api {
         JsonArray a = local(() -> cat().dress(cat().many(ids))).getArray("shows");
         if (a != null) for (int i = 0; i < a.size(); i++) out.add(new Show(a.getObject(i)));
         return out;
-    }
-
-    public Show show(int id) throws IOException {
-        return new Show(local(() -> cat().dressOne(cat().show(id))));
     }
 
     public Show show(int id, boolean urgent) throws IOException {

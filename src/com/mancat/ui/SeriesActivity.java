@@ -33,6 +33,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private Show show;
+    private SourceSheet sourceSheet;
     private boolean findParked;
     private TagSheet tagSheet;
     private Ui.Button follow;
@@ -54,7 +55,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     private volatile Finder.Result latest;
     private boolean posted;
-    private boolean shown = true;
+    private boolean shown;
     private boolean stale;
 
     public static void open(Context c, int id) {
@@ -66,6 +67,10 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     public static void open(Context c, int id, boolean expanded, String art) {
+        if (id < 0) {
+            int a = App.api().anilistOfMu(id, false);
+            if (a > 0) id = a;
+        }
         App.prefs().addInterest(id);
         c.startActivity(new Intent(c, SeriesActivity.class).putExtra("id", id).putExtra("expanded", expanded).putExtra("art", art));
     }
@@ -78,7 +83,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     @Override
     protected void onCreate(Bundle state) {
         LoadLog.start("series " + getIntent().getIntExtra("id", 0));
-        Finder.TRACE = com.mancat.app.App.prefs().dev() ? LoadLog::mark : null;
+        Finder.TRACE = com.mancat.app.AppLog.on() ? LoadLog::mark : null;
         super.onCreate(state);
         LoadLog.mark("super.onCreate done");
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -94,6 +99,28 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     private void load() {
         int id = getIntent().getIntExtra("id", 0);
+        com.mancat.local.Trace.enable(com.mancat.app.AppLog.on());
+        if (id < 0) FRONT.execute(() -> {
+            int a = App.api().anilistOfMu(id, true);
+            if (a > 0 && CACHE.get(a) == null) {
+                long t = System.currentTimeMillis();
+                try {
+                    fetch(a, true);
+                } catch (Exception ignored) {
+                }
+                LoadLog.mark("anilist twin " + a + " fetched before switching, " + (System.currentTimeMillis() - t) + " ms");
+            }
+            if (a > 0 && CACHE.get(a) == null) {
+                LoadLog.mark("anilist twin " + a + " not loaded, staying on " + id);
+                return;
+            }
+            if (a > 0) runOnUiThread(() -> {
+                if (isFinishing()) return;
+                open(this, a, getIntent().getBooleanExtra("expanded", false));
+                finish();
+                overridePendingTransition(0, 0);
+            });
+        });
         TextView wait = Ui.text(this, 15, 400, Ui.DIM);
         wait.setText(com.mancat.app.L.t("Loading"));
         Show cached = CACHE.get(id);
@@ -109,6 +136,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             return;
         }
         Show preview = PREVIEW.get(id);
+        FRONT.execute(() -> Details.warmUrls(App.api().staleCovers(id)));
         FRONT.execute(() -> App.api().warmSimilar(id));
         java.util.concurrent.Future<Show> quick = FRONT.submit(() -> {
             Show got = patient(id);
@@ -323,6 +351,11 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
     @Override
     public void onBackPressed() {
+        if (sourceSheet != null) {
+            SourceSheet s = sourceSheet;
+            sourceSheet = null;
+            if (s.close()) return;
+        }
         if (tagSheet != null) {
             TagSheet t = tagSheet;
             tagSheet = null;
@@ -335,6 +368,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     }
 
     private void render(Show s, boolean full) {
+        if (!shown) {
+            pendingShow = s;
+            pendingFull = full;
+            LoadLog.mark("page hidden, drawing on return");
+            return;
+        }
+        if (grow != null && !grow.open && grow.progress > 0f) {
+            pendingShow = s;
+            pendingFull = full;
+            LoadLog.mark("cover is being pulled, drawing after release");
+            return;
+        }
         LoadLog.mark(full ? "full info arrived, drawing" : "drawing preview");
         if (full && s.info != null && !s.info.later && s.info.similarTrace != null && s != show) LoadLog.mark("similar series ready: " + s.info.similarTrace);
         Grow was = grow != null && grow.open ? grow : null;
@@ -458,7 +503,21 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         return b.toString();
     }
 
+    private void calm(Runnable r) {
+        Grow g = grow;
+        if (g != null && g.busy() && !isFinishing() && root != null) {
+            root.postDelayed(() -> calm(r), 120);
+            return;
+        }
+        r.run();
+    }
+
     private void drawLatest() {
+        Grow g = grow;
+        if (g != null && g.busy() && !isFinishing() && root != null) {
+            root.postDelayed(this::drawLatest, 120);
+            return;
+        }
         LoadLog.mark("drawing chapter list");
         posted = false;
         if (isFinishing() || show == null || latest == null) return;
@@ -493,7 +552,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         pendingRest = null;
         if (r != null) {
             LoadLog.mark("adding lower sections");
-            r.run();
+            calm(r);
         }
         if (grow != null && show != null && !partial) grow.warmGallery();
         if (!waiting.isEmpty() && !isFinishing()) {
@@ -508,29 +567,44 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         super.onEnterAnimationComplete();
         LoadLog.mark("opening animation done");
         runRest();
+        Grow g = grow;
+        if (g != null && root != null) root.postDelayed(() -> {
+            if (g == grow && !isFinishing()) g.prewarm();
+        }, 400);
     }
+
+    private long seenAt;
+    private long dwell;
 
     @Override
     protected void onPause() {
         super.onPause();
         shown = false;
+        if (seenAt > 0) dwell += android.os.SystemClock.uptimeMillis() - seenAt;
+        seenAt = 0;
+        if (isFinishing()) {
+            com.mancat.app.Signals.visit(getIntent().getIntExtra("id", 0), dwell);
+            dwell = 0;
+        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        if (show == null || isFinishing()) return;
+        Show s = show != null ? show : pendingShow;
+        if (s == null || isFinishing()) return;
         Finder.forget(this);
-        Finder.park(show.id);
+        Finder.park(s.id);
         findParked = true;
     }
 
     @Override
     protected void onRestart() {
         super.onRestart();
-        if (findParked && show != null) {
+        Show s = show != null ? show : pendingShow;
+        if (findParked && s != null) {
             findParked = false;
-            Finder.find(show, this);
+            Finder.find(s, this);
         }
         LoadLog.mark("returned to page");
         LoadLog.measureNextFrame(root, "return");
@@ -540,6 +614,13 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     protected void onResume() {
         super.onResume();
         shown = true;
+        seenAt = android.os.SystemClock.uptimeMillis();
+        if (pendingShow != null && (grow == null || !grow.open)) {
+            Show later = pendingShow;
+            pendingShow = null;
+            render(later, pendingFull);
+            if (latest != null) stale = true;
+        }
         if (stale) {
             stale = false;
             drawLatest();
@@ -679,14 +760,34 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         backBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         backBtn.setOnClickListener(v -> onBackPressed());
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48));
-        bl.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), 0, Ui.dp(this, 8));
-        top0.addView(backBtn, bl);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(backBtn, bl);
+        if (App.prefs().dev()) {
+            bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+            ImageView wrench = Ui.icon(this, R.drawable.ic_wrench, 22, Ui.WHITE);
+            wrench.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            wrench.setContentDescription(com.mancat.app.L.t("Where the data comes from"));
+            wrench.setOnClickListener(v -> {
+                if (sourceSheet != null && sourceSheet.close()) {
+                    sourceSheet = null;
+                    return;
+                }
+                sourceSheet = SourceSheet.open(this, show.id, show.title);
+            });
+            bar.addView(wrench, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+        }
+        LinearLayout.LayoutParams barL = new LinearLayout.LayoutParams(-1, -2);
+        barL.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 8));
+        top0.addView(bar, barL);
 
         LinearLayout row = new LinearLayout(this);
         row.setClipChildren(false);
         row.setClipToPadding(false);
         row.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
         top0.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        View growSpace = new View(this);
+        top0.addView(growSpace, new LinearLayout.LayoutParams(-1, 0));
         int cw = (int) (screen * 0.46f);
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -743,7 +844,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 48));
         col.addView(body);
-        grow = new Grow(row, coverBox, flag, side, new View[]{buttons, chips, body}, bg, cw);
+        grow = new Grow(row, coverBox, flag, side, growSpace, cw);
         scroll.setListener(grow);
         String about = show.overview.isEmpty() ? HomePhone.about(show) : show.overview;
         if (about.isEmpty() && lateId == show.id && lateAbout != null) about = lateAbout;
@@ -830,7 +931,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         chapterList.setOverScrollMode(View.OVER_SCROLL_NEVER);
         chapterAdapter = new ChapterAdapter();
         chapterList.setAdapter(chapterAdapter);
-        chapterList.setOnItemClickListener((p, v, i, id) -> ReaderActivity.open(this, show.id, chapterItems.get(i).key, App.prefs().page(show.id, chapterItems.get(i).key)));
+        chapterList.setOnItemClickListener((p, v, i, id) -> ReaderActivity.open(this, show.id, chapterItems.get(i), App.prefs().page(show.id, chapterItems.get(i).key)));
         body.addView(chapterList, new LinearLayout.LayoutParams(-1, 0));
         chapterSkeleton = new LinearLayout(this);
         chapterSkeleton.setOrientation(LinearLayout.VERTICAL);
@@ -877,7 +978,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                 LoadLog.lap("lists");
             }
             LoadLog.laps();
-            if (built.info != null && !part) body.postOnAnimation(() -> {
+            if (built.info != null && !part) body.postOnAnimation(() -> calm(() -> {
                 if (gen != builds || isFinishing()) return;
                 LoadLog.lap(null);
                 View people = characters();
@@ -887,7 +988,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                 }
                 LoadLog.lap("characters");
                 LoadLog.laps();
-                body.postOnAnimation(() -> {
+                body.postOnAnimation(() -> calm(() -> {
                     if (gen != builds || isFinishing()) return;
                     LoadLog.lap(null);
                     Details more = new Details(this, built);
@@ -899,10 +1000,10 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                         int left = scroll.getChildAt(0).getBottom() - scroll.getScrollY() - scroll.getHeight();
                         if (left < scroll.getHeight()) more.more();
                     });
-                });
-            });
+                }));
+            }));
         };
-        if (entered) rest.run();
+        if (entered) calm(rest);
         else {
             pendingRest = rest;
             main.postDelayed(this::runRest, 700);
@@ -927,8 +1028,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         final FrameLayout box;
         final View flag;
         final View side;
-        final View[] below;
-        final View bg;
+        final View space;
         final int cw;
         final int ch;
         float progress;
@@ -941,13 +1041,12 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         int tw;
         int th;
 
-        Grow(LinearLayout row, FrameLayout box, View flag, View side, View[] below, View bg, int cw) {
+        Grow(LinearLayout row, FrameLayout box, View flag, View side, View space, int cw) {
             this.row = row;
             this.box = box;
             this.flag = flag;
             this.side = side;
-            this.below = below;
-            this.bg = bg;
+            this.space = space;
             this.cw = cw;
             ch = cw * 3 / 2;
         }
@@ -984,12 +1083,11 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                 flag.setScaleX(1f / s);
                 flag.setScaleY(1f / s);
             }
-            float delta = (th - ch) * p;
-            for (View v : below) v.setTranslationY(delta);
-            int hh = bg.getHeight();
-            if (hh > 0) {
-                bg.setPivotY(0);
-                bg.setScaleY((hh + delta) / hh);
+            int delta = Math.round((th - ch) * p);
+            android.view.ViewGroup.LayoutParams sl = space.getLayoutParams();
+            if (sl.height != delta) {
+                sl.height = delta;
+                space.setLayoutParams(sl);
             }
             side.setAlpha(Math.max(0f, 1f - p * 1.8f));
         }
@@ -1060,6 +1158,18 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
 
         List<String> warmed;
         boolean warming;
+
+        boolean busy() {
+            return progress > 0f && !open || anim != null && anim.isRunning();
+        }
+
+        void prewarm() {
+            if (progress > 0f || open) return;
+            measure();
+            if (tw <= 0) return;
+            Images.prefetch(art(), tw);
+            warmGallery();
+        }
 
         void warmGallery() {
             if (warming || warmed != null) return;
@@ -1201,7 +1311,13 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             ImageView base = new ImageView(SeriesActivity.this);
             base.setScaleType(ImageView.ScaleType.CENTER_CROP);
             View c = box.getChildAt(0);
-            if (c instanceof ImageView) base.setImageDrawable(((ImageView) c).getDrawable());
+            android.graphics.drawable.Drawable d = c instanceof ImageView ? ((ImageView) c).getDrawable() : null;
+            android.graphics.drawable.Drawable.ConstantState cs = d == null ? null : d.getConstantState();
+            if (cs != null) base.setImageDrawable(cs.newDrawable(getResources()).mutate());
+            else if (d != null) {
+                android.graphics.Bitmap bm = bitmapOf(d);
+                if (bm != null) base.setImageBitmap(bm);
+            }
             page.addView(base, new FrameLayout.LayoutParams(-1, -1));
             ImageView sharp = new ImageView(SeriesActivity.this);
             sharp.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1534,7 +1650,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         java.util.List<String> topics = new java.util.ArrayList<>();
         boolean mature = App.prefs().mature();
         for (String t : show.topics) if (!tags.contains(t) && (mature || !SEXY.matcher(t).find())) topics.add(t);
-        if (!topics.isEmpty() && !partial) bg(() -> {
+        if (!topics.isEmpty() && !partial && show.id < 0) for (String t : topics) chip(row, t, true);
+        else if (!topics.isEmpty() && !partial) bg(() -> {
             try {
                 return App.api().labels(topics);
             } catch (Exception e) {
@@ -1547,24 +1664,38 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
                 chip(row, topics.get(i));
             }
         });
+        if (!partial && show.id > 0) {
+            int sid = show.id;
+            bg(() -> App.api().muLate(sid), late -> {
+                if (late == null || isFinishing() || show == null || show.id != sid) return;
+                for (String l : late) if (!tags.contains(l) && !topics.contains(l) && (mature || !SEXY.matcher(l).find())) {
+                    topics.add(l);
+                    chip(row, l);
+                }
+            });
+        }
         reveal(chips, "meta");
         return chips;
     }
 
     private void chip(LinearLayout row, String g) {
+        chip(row, g, false);
+    }
+
+    private void chip(LinearLayout row, String g, boolean raw) {
         TextView c = Ui.line(this, 13, 500, Ui.WHITE);
-        c.setText(com.mancat.api.Genres.tr(g));
+        c.setText(raw ? g : com.mancat.api.Genres.tr(g));
         c.setGravity(Gravity.CENTER);
         c.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         c.setBackground(Ui.round(this, 0x2EFFFFFF, 8));
         c.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("query", "#" + g).putExtra("from", show.id)));
+                .putExtra("genre", g).putExtra("from", show.id)));
         c.setOnLongClickListener(v -> {
             if (tagSheet != null) tagSheet.close();
             tagSheet = TagSheet.open(this, root, g, () -> startActivity(new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra("query", "#" + g).putExtra("from", show.id)));
+                    .putExtra("genre", g).putExtra("from", show.id)));
             return true;
         });
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 32));
@@ -1591,6 +1722,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         hs.setClipToPadding(false);
         hs.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
         LinearLayout row = new LinearLayout(this);
+        row.setMotionEventSplittingEnabled(false);
         hs.addView(row);
         int size = Ui.dp(this, 64);
         int w = Ui.dp(this, 80);
@@ -1608,7 +1740,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             Images.load(img, c.characterImage, size);
             cell.addView(img, new LinearLayout.LayoutParams(size, size));
             cell.setOnClickListener(v -> {
-                if (show != null) CharacterGallery.open(this, root, c, show, g -> people = g);
+                if (show != null && (people == null || !people.shown())) CharacterGallery.open(this, root, c, show, g -> people = g);
             });
             TextView n = Ui.text(this, 13, 400, 0xFFE6E6E6);
             n.setText(c.character);
@@ -1655,6 +1787,17 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         return row;
     }
 
+    private void prepareRead() {
+        if (show == null || !shown) return;
+        Finder.Entry e = target();
+        if (e == null) return;
+        com.mancat.app.History.Item h = com.mancat.app.History.of(show.id);
+        int page = h != null && h.resumable() && e.key.equals(h.playKey()) ? (h.done ? 0 : (int) h.pos) : App.prefs().page(show.id, e.key);
+        android.content.Context app = getApplicationContext();
+        int id = show.id;
+        FRONT.execute(() -> ReaderActivity.prepare(app, id, e, page));
+    }
+
     private Finder.Entry target() {
         if (result == null || result.entries.isEmpty()) return null;
         com.mancat.app.History.Item h = com.mancat.app.History.of(show.id);
@@ -1683,7 +1826,10 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
     private void readNext() {
         com.mancat.app.History.Item h = com.mancat.app.History.of(show.id);
         if (h != null && h.resumable()) {
-            ReaderActivity.open(this, show.id, h.playKey(), h.done ? 0 : (int) h.pos);
+            Finder.Result r = result;
+            Finder.Entry he = r == null || h.playKey() == null ? null : r.find(h.playKey());
+            if (he != null) ReaderActivity.open(this, show.id, he, h.done ? 0 : (int) h.pos);
+            else ReaderActivity.open(this, show.id, h.playKey(), h.done ? 0 : (int) h.pos);
             return;
         }
         Finder.Entry e = target();
@@ -1691,7 +1837,8 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
             Toast.makeText(this, com.mancat.app.L.t(result.blocked > 0 ? "This series may be blocked in your country. Try again with a VPN." : "No chapters found for this series"), Toast.LENGTH_SHORT).show();
             return;
         }
-        ReaderActivity.open(this, show.id, e == null ? null : e.key, e == null ? 0 : App.prefs().page(show.id, e.key));
+        if (e != null) ReaderActivity.open(this, show.id, e, App.prefs().page(show.id, e.key));
+        else ReaderActivity.open(this, show.id, (String) null, 0);
     }
 
     private static String languageNames(java.util.List<String> codes) {
@@ -1711,6 +1858,7 @@ public final class SeriesActivity extends Activity implements Finder.Listener {
         chapterSpin.setVisibility(done ? View.GONE : View.VISIBLE);
         chapterItems.clear();
         if (r != null) chapterItems.addAll(r.entries);
+        prepareRead();
         if (newestFirst) java.util.Collections.reverse(chapterItems);
         chapterAdapter.notifyDataSetChanged();
         if (done || count > 0) retrying = false;

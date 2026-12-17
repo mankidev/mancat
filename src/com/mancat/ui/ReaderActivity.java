@@ -44,6 +44,40 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private static final ExecutorService LOAD = Executors.newCachedThreadPool();
     private static final ExecutorService FETCH = Executors.newCachedThreadPool();
     private static final ExecutorService AHEAD = Executors.newFixedThreadPool(4, low("page-ahead"));
+    private static final java.util.concurrent.ThreadPoolExecutor LIGHT = new java.util.concurrent.ThreadPoolExecutor(2, 2, 0L,
+            java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.PriorityBlockingQueue<Runnable>(), low("page-light"));
+    private static final java.util.concurrent.ThreadPoolExecutor TUNNEL = new java.util.concurrent.ThreadPoolExecutor(5, 5, 0L,
+            java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.PriorityBlockingQueue<Runnable>(), low("page-tunnel"));
+
+    private static java.util.concurrent.ThreadPoolExecutor ranked() {
+        return com.mancat.app.Data.light() ? LIGHT : TUNNEL;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong LIGHT_SEQ = new java.util.concurrent.atomic.AtomicLong();
+
+    private static final class Ranked implements Runnable, Comparable<Ranked> {
+        final int rank;
+        final long seq = LIGHT_SEQ.incrementAndGet();
+        final Runnable r;
+
+        Ranked(int rank, Runnable r) {
+            this.rank = rank;
+            this.r = r;
+        }
+
+        @Override
+        public void run() {
+            r.run();
+        }
+
+        @Override
+        public int compareTo(Ranked o) {
+            if (rank != o.rank) return Integer.compare(rank, o.rank);
+            return Long.compare(seq, o.seq);
+        }
+    }
+    private static final ExecutorService RESOLVE = Executors.newFixedThreadPool(3, low("page-resolve"));
+    private final java.util.Set<String> resolving = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final ExecutorService PAGE = Executors.newFixedThreadPool(4);
     private static final ExecutorService PREP = Executors.newSingleThreadExecutor(low("next-translate"));
     private static final ExecutorService TRANSLATE = Executors.newFixedThreadPool(6, low("page-translate"));
@@ -51,6 +85,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private int translating;
     private View trPanel;
     private boolean translateOn;
+    private String trKey;
     private ImageView translateBtn;
     private ImageView devBtn;
     private FrameLayout translateCell;
@@ -121,6 +156,39 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (entry == null || pages.isEmpty()) return;
+        out.putString("at_key", entry.key);
+        if (paged) {
+            out.putInt("at_page", flip.index);
+            return;
+        }
+        int first = list.getFirstVisiblePosition();
+        View c = list.getChildAt(0);
+        float frac = 0f;
+        if (c instanceof PageView && ((PageView) c).hasImage() && c.getHeight() > 0) frac = Math.max(0f, Math.min(0.99f, -c.getTop() / (float) c.getHeight()));
+        out.putInt("at_page", Math.min(first, pages.size() - 1));
+        out.putFloat("at_frac", frac);
+    }
+
+    private void settle() {
+        if (restorePage < 0 || paged || list == null) return;
+        if (android.os.SystemClock.uptimeMillis() > restoreUntil) {
+            restorePage = -1;
+            return;
+        }
+        int k = restorePage - list.getFirstVisiblePosition();
+        if (k < 0 || k >= list.getChildCount()) return;
+        View c = list.getChildAt(k);
+        if (!(c instanceof PageView) || !((PageView) c).hasImage() || c.getHeight() <= 0) return;
+        int at = restorePage;
+        int top = -(int) (restoreFrac * c.getHeight());
+        restorePage = -1;
+        list.setSelectionFromTop(at, top);
+    }
+
+    @Override
     protected void onStart() {
         super.onStart();
         if (devBtn != null) devBtn.setVisibility(App.prefs().dev() ? View.VISIBLE : View.GONE);
@@ -131,6 +199,11 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         }
         awake();
         pumpSpots();
+        if (list != null) list.post(() -> {
+            if (list.getAdapter() instanceof BaseAdapter) ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+            list.invalidateViews();
+        });
+        if (flip != null) flip.post(() -> flip.invalidate());
     }
 
     private boolean held() {
@@ -158,6 +231,10 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private String key;
     private int startPage;
     private boolean exact;
+    private String startKey;
+    private int restorePage = -1;
+    private float restoreFrac;
+    private long restoreUntil;
     private Finder.Result result;
     private Finder.Entry entry;
     private Finder.Option option;
@@ -167,6 +244,17 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private View topBar;
     private View bottomBar;
     private TextView titleView;
+
+    private static boolean fromSeries(android.content.Context c) {
+        if (c instanceof SeriesActivity) return true;
+        return c instanceof ReaderActivity && ((ReaderActivity) c).getIntent().getBooleanExtra("fromSeries", false);
+    }
+
+    private void toSeries() {
+        if (show == null) return;
+        if (!getIntent().getBooleanExtra("fromSeries", false)) SeriesActivity.open(this, show.id);
+        finish();
+    }
     private TextView chapterView;
     private TextView status;
     private Spinner spinner;
@@ -177,14 +265,80 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private int width;
 
     public static void open(Context c, int show, String key, int page) {
-        c.startActivity(new Intent(c, ReaderActivity.class).putExtra("show", show).putExtra("key", key).putExtra("page", page));
+        c.startActivity(new Intent(c, ReaderActivity.class).putExtra("show", show).putExtra("key", key).putExtra("page", page).putExtra("fromSeries", fromSeries(c)));
     }
 
     private static volatile Object[] handoff;
+    private static volatile Object[] warmList;
+
+    private static List<String> listPages(MangaSource engine, Finder.Option o) throws Exception {
+        com.mancat.engine.net.Http.QUICK.set(10000);
+        try {
+            return Finder.dropAds(engine.pages(o.manga, o.chapter));
+        } finally {
+            com.mancat.engine.net.Http.QUICK.remove();
+        }
+    }
+
+    public static void open(Context c, int show, Finder.Entry e, int page) {
+        prepare(c, show, e, page);
+        handoff = new Object[]{show, e, null, null};
+        open(c, show, e.key, page);
+    }
+
+    private static final long WARM_MS = 10 * 60 * 1000;
+
+    private static final java.util.concurrent.atomic.AtomicBoolean POOLS = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static void warmPools() {
+        if (!POOLS.compareAndSet(false, true)) return;
+        FETCH.execute(() -> {
+            for (ExecutorService x : new ExecutorService[]{DECODE, AHEAD, RESOLVE, PAGE}) {
+                if (x instanceof java.util.concurrent.ThreadPoolExecutor) ((java.util.concurrent.ThreadPoolExecutor) x).prestartAllCoreThreads();
+            }
+        });
+    }
+
+    static void prepare(Context c, int show, Finder.Entry e, int page) {
+        warmPools();
+        Finder.Option o = e.best();
+        if (o == null) return;
+        Object[] w = warmList;
+        if (w != null && (int) w[0] == show && e.key.equals(w[1]) && (int) w[4] == page && System.currentTimeMillis() - (long) w[5] < WARM_MS) {
+            Finder.Option was = (Finder.Option) w[2];
+            java.util.concurrent.Future<?> pf = (java.util.concurrent.Future<?>) w[3];
+            boolean bad = false;
+            if (pf.isDone()) try {
+                pf.get();
+            } catch (Exception x) {
+                bad = true;
+            }
+            if (!bad && was.source.equals(o.source) && was.chapter.url.equals(o.chapter.url)) return;
+        }
+        android.content.Context app = c.getApplicationContext();
+        java.util.concurrent.FutureTask<List<String>> f = new java.util.concurrent.FutureTask<>(() -> {
+            MangaSource engine = o.engine();
+            if (engine == null) throw new java.io.IOException("no engine for " + o.source);
+            List<String> wp = listPages(engine, o);
+            if (!com.mancat.app.Data.light() && !wp.isEmpty()) {
+                int from = Math.max(0, Math.min(page, wp.size() - 1));
+                List<String> lead = new ArrayList<>(wp.subList(from, Math.min(from + 2, wp.size())));
+                FETCH.execute(() -> {
+                    for (String pu : lead) try {
+                        shared(app, pu, engine.imageHeaders(pu));
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+            return wp;
+        });
+        warmList = new Object[]{show, e.key, o, f, page, System.currentTimeMillis()};
+        FETCH.execute(f);
+    }
 
     static void open(Context c, int show, Finder.Entry e, Finder.Option option, List<String> urls, int page) {
         handoff = new Object[]{show, e, option, new ArrayList<>(urls)};
-        c.startActivity(new Intent(c, ReaderActivity.class).putExtra("show", show).putExtra("key", e.key).putExtra("page", page).putExtra("exact", true));
+        c.startActivity(new Intent(c, ReaderActivity.class).putExtra("show", show).putExtra("key", e.key).putExtra("page", page).putExtra("exact", true).putExtra("fromSeries", fromSeries(c)));
     }
 
     @Override
@@ -194,34 +348,42 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         awake();
         width = getResources().getDisplayMetrics().widthPixels;
         key = getIntent().getStringExtra("key");
-        PageView.font = bubbleFont();
-        com.mancat.reader.BubbleTranslator.store = new java.io.File(getFilesDir(), "translations");
-        com.mancat.reader.Gemini.listener = gemini;
-        if (com.mancat.reader.Typesetter.faces == null) {
-            try {
-                String[] names = com.mancat.reader.Typesetter.FONTS;
-                android.graphics.Typeface[] fs = new android.graphics.Typeface[names.length];
-                for (int i = 0; i < names.length; i++) fs[i] = android.graphics.Typeface.createFromAsset(getAssets(), "fonts/" + names[i] + ".ttf");
-                com.mancat.reader.Typesetter.faces = fs;
-            } catch (RuntimeException ignored) {
-            }
-        }
+        java.io.File translations = new java.io.File(getFilesDir(), "translations");
+        TRANSLATE.execute(() -> com.mancat.reader.BubbleTranslator.store = translations);
+        TRANSLATE.execute(() -> {
+            if (!isDestroyed()) com.mancat.reader.Gemini.listener = gemini;
+        });
+        com.mancat.reader.Fonts.start(getApplicationContext());
         PageView.shown = this::pageShown;
         startPage = getIntent().getIntExtra("page", 0);
         exact = getIntent().getBooleanExtra("exact", false);
+        startKey = key;
+        if (state != null && state.getString("at_key") != null) {
+            key = state.getString("at_key");
+            startKey = key;
+            startPage = state.getInt("at_page", 0);
+            exact = true;
+            restoreFrac = state.getFloat("at_frac", 0f);
+            if (restoreFrac > 0f) {
+                restorePage = startPage;
+                restoreUntil = android.os.SystemClock.uptimeMillis() + 20000;
+            }
+        }
         setContentView(build());
         int id = getIntent().getIntExtra("show", 0);
+        if (state == null) com.mancat.app.Signals.chapter(id);
         show = SeriesActivity.known(id);
-        com.mancat.reader.BubbleTranslator.hidden = show == null || show.mature;
         Object[] given = handoff;
         handoff = null;
         Finder.Entry direct = null;
-        if (given != null && (int) given[0] == id && exact) {
+        if (given != null && (int) given[0] == id && (exact || given[3] == null) && state == null) {
             direct = (Finder.Entry) given[1];
-            nextOption = (Finder.Option) given[2];
-            @SuppressWarnings("unchecked") List<String> urls = (List<String>) given[3];
-            nextPages = urls;
-            nextKey = direct.key;
+            if (given[3] != null) {
+                nextOption = (Finder.Option) given[2];
+                @SuppressWarnings("unchecked") List<String> urls = (List<String>) given[3];
+                nextPages = urls;
+                nextKey = direct.key;
+            }
         }
         if (show != null) {
             if (direct != null) start(direct, startPage);
@@ -234,7 +396,6 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                 main.post(() -> {
                     if (isFinishing()) return;
                     show = s;
-                    com.mancat.reader.BubbleTranslator.hidden = s.mature;
                     titleView.setText(s.title);
                     Finder.find(s, this);
                     warmPicks(s);
@@ -259,9 +420,11 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter = new PagesAdapter();
         list.setAdapter(adapter);
+        list.getViewTreeObserver().addOnGlobalLayoutListener(this::settle);
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(AbsListView v, int s) {
+                if (s == SCROLL_STATE_TOUCH_SCROLL) restorePage = -1;
             }
 
             @Override
@@ -307,6 +470,8 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         chapterView = Ui.line(this, 12, 400, 0xFFB4B4B4);
         names.addView(titleView);
         names.addView(chapterView);
+        names.setClickable(true);
+        names.setOnClickListener(v -> toSeries());
         tb.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         translateBtn = Ui.icon(this, R.drawable.ic_languages, 22, Ui.WHITE);
         translateBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -376,9 +541,14 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         translateCell.setVisibility(need ? View.VISIBLE : View.GONE);
         translateOn = need && translateOn;
         trMode = readerPrefs().getInt("trmode", 0);
+        boolean restore = need && !translateOn && trKey != null && readerPrefs().getBoolean("on|" + trKey, false);
+        if (translateOn && trKey != null) readerPrefs().edit().putBoolean("on|" + trKey, true).apply();
         applySpots();
         if (translateOn) TRANSLATE.execute(() -> com.mancat.reader.BubbleTranslator.warm(option == null ? null : option.lang));
         styleTranslate();
+        if (restore) main.post(() -> {
+            if (!isFinishing() && !translateOn) setTranslate(true, trMode, false);
+        });
     }
 
     private void styleTranslate() {
@@ -405,6 +575,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         box.setPadding(p, p, p, p);
         box.addView(menuRow(R.drawable.ic_scan_text, com.mancat.app.L.t("Copy log"), false, this::copyTrace));
         box.addView(menuRow(R.drawable.ic_languages, com.mancat.app.L.t("Show raw"), false, this::showRaw));
+        box.addView(menuRow(R.drawable.ic_rotate_ccw, com.mancat.app.L.t("Clear chapter cache"), false, this::clearChapter));
         android.widget.PopupWindow w = new android.widget.PopupWindow(box, Ui.dp(this, 220), ViewGroup.LayoutParams.WRAP_CONTENT, true);
         w.setOutsideTouchable(true);
         w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
@@ -412,6 +583,17 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         w.setOnDismissListener(() -> trMenu = null);
         trMenu = w;
         w.showAsDropDown(devBtn, -Ui.dp(this, 176), Ui.dp(this, 4));
+    }
+
+    private void clearChapter() {
+        com.mancat.reader.BubbleTranslator.forgetAll(new ArrayList<>(pages));
+        com.mancat.reader.Gemini.reset();
+        SPOTS.clear();
+        preOCR.clear();
+        held.clear();
+        upgradedOnce.clear();
+        android.widget.Toast.makeText(this, com.mancat.app.L.t("Chapter cache cleared"), android.widget.Toast.LENGTH_SHORT).show();
+        if (translateOn) setTranslate(true, trMode, false);
     }
 
     private void showRaw() {
@@ -467,14 +649,23 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     }
 
     private void setTranslate(boolean on, int mode) {
+        setTranslate(on, mode, true);
+    }
+
+    private void setTranslate(boolean on, int mode, boolean hint) {
         translateOn = on;
         trMode = mode;
-        readerPrefs().edit().putInt("trmode", mode).apply();
+        android.content.SharedPreferences.Editor ed = readerPrefs().edit().putInt("trmode", mode);
+        if (trKey != null) {
+            if (on) ed.putBoolean("on|" + trKey, true);
+            else ed.remove("on|" + trKey);
+        }
+        ed.apply();
         styleTranslate();
         closeTranslation();
         if (on) {
             TRANSLATE.execute(() -> com.mancat.reader.BubbleTranslator.warm(option == null ? null : option.lang));
-            if (mode == 0) android.widget.Toast.makeText(this, com.mancat.app.L.t("Tap the bubble you want to translate"), android.widget.Toast.LENGTH_SHORT).show();
+            if (mode == 0 && hint) android.widget.Toast.makeText(this, com.mancat.app.L.t("Tap the bubble you want to translate"), android.widget.Toast.LENGTH_SHORT).show();
         }
         applySpots();
         if (fullMode()) {
@@ -849,19 +1040,6 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         });
     }
 
-    private static android.graphics.Typeface bubbleFont;
-
-    private android.graphics.Typeface bubbleFont() {
-        if (bubbleFont == null) {
-            try {
-                bubbleFont = android.graphics.Typeface.createFromAsset(getAssets(), "fonts/itim.ttf");
-            } catch (RuntimeException e) {
-                bubbleFont = android.graphics.Typeface.DEFAULT_BOLD;
-            }
-        }
-        return bubbleFont;
-    }
-
     private void copyTrace() {
         StringBuilder b = new StringBuilder();
         b.append("MANCAT TRANSLATION LOG\n");
@@ -1083,7 +1261,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         int maxW = side ? (int) Math.min(boxW, Math.max(rightRoom, leftRoom)) : boxW;
         OutlineText label = new OutlineText(this, Ui.dp(this, 4));
         label.setText(r.translated);
-        label.setTypeface(bubbleFont());
+        label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         label.setLineSpacing(0, 1.05f);
         int pad = Ui.dp(this, 6);
         label.setPadding(pad, pad, pad, pad);
@@ -1694,7 +1872,10 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     }
 
     private void start(Finder.Entry e, int page) {
+        if (!e.key.equals(startKey) || page != startPage) restorePage = -1;
         entry = e;
+        early.set(3);
+        Finder.quiet(8000);
         picks = null;
         key = e.key;
         chapterView.setText(e.title.isEmpty() ? e.label() : e.label() + ": " + e.title);
@@ -1720,6 +1901,21 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             options.remove(readyOption);
             options.add(0, readyOption);
         }
+        Object[] warm = warmList;
+        Finder.Option warmOption = null;
+        if (warm != null && show != null && (int) warm[0] == show.id && e.key.equals(warm[1]) && System.currentTimeMillis() - (long) warm[5] < WARM_MS) {
+            warmList = null;
+            Finder.Option was = (Finder.Option) warm[2];
+            for (Finder.Option o : options) if (o.source.equals(was.source) && o.chapter.url.equals(was.chapter.url)) warmOption = o;
+            if (warmOption != null && warmOption != readyOption) {
+                options.remove(warmOption);
+                options.add(readyOption == null ? 0 : 1, warmOption);
+            }
+        }
+        @SuppressWarnings("unchecked") java.util.concurrent.Future<List<String>> warmPages = warmOption == null ? null : (java.util.concurrent.Future<List<String>>) warm[3];
+        Finder.Option warmPick = warmOption;
+        long listAt = android.os.SystemClock.uptimeMillis();
+        chapterAt = listAt;
         LOAD.execute(() -> {
             java.util.concurrent.ExecutorCompletionService<Object[]> race = new java.util.concurrent.ExecutorCompletionService<>(FETCH);
             List<Finder.Option> left = new ArrayList<>(options);
@@ -1732,9 +1928,18 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                     running++;
                     race.submit(() -> {
                         try {
-                            return new Object[]{next, Finder.dropAds(next == readyOption ? ready : engine.pages(next.manga, next.chapter))};
+                            if (next == warmPick && next != readyOption) {
+                                try {
+                                    return new Object[]{next, warmPages.get()};
+                                } catch (java.util.concurrent.ExecutionException ee) {
+                                    throw ee.getCause() instanceof Exception ? (Exception) ee.getCause() : ee;
+                                }
+                            }
+                            return new Object[]{next, next == readyOption ? Finder.dropAds(ready) : listPages(engine, next)};
                         } catch (Exception failed) {
-                            Finder.broken(next.source);
+                            LoadLog.mark("reader: page list from " + next.source + " failed: " + failed);
+                            if (failed instanceof com.mancat.engine.source.SourceException && ((com.mancat.engine.source.SourceException) failed).reason == com.mancat.engine.source.SourceException.Reason.LOGIN_REQUIRED) Finder.lockedChapter(next);
+                            else Finder.broken(next.source);
                             return new Object[]{next, null};
                         }
                     });
@@ -1742,7 +1947,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                 if (running == 0) break;
                 java.util.concurrent.Future<Object[]> done;
                 try {
-                    done = race.poll(running < 2 && !left.isEmpty() ? 3 : 30, java.util.concurrent.TimeUnit.SECONDS);
+                    done = race.poll(running < 2 && !left.isEmpty() ? 1500 : 30000, java.util.concurrent.TimeUnit.MILLISECONDS);
                 } catch (InterruptedException stop) {
                     return;
                 }
@@ -1756,8 +1961,15 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                 }
                 Finder.Option o = (Finder.Option) res[0];
                 @SuppressWarnings("unchecked") List<String> got = (List<String>) res[1];
-                if (got == null || got.isEmpty()) continue;
+                if (got == null || got.isEmpty()) {
+                    LoadLog.mark("reader: " + o.source + " gave no pages");
+                    continue;
+                }
                 {
+                    LoadLog.mark("reader: chapter " + e.key + ", " + got.size() + " pages from " + o.source + " in " + (android.os.SystemClock.uptimeMillis() - listAt) + " ms");
+                    early.set(Math.min(3, got.size()));
+                    Finder.quiet(6000);
+                    warmProxy(got, token);
                     main.post(() -> {
                         if (token != loadToken || isFinishing()) return;
                         option = o;
@@ -1767,13 +1979,16 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                         aheadFrom = -1;
                         status.setText("");
                         spinner.setVisibility(View.GONE);
+                        trKey = (show == null ? "" : show.id) + "|" + e.key;
                         updateTranslate();
                         adapter.notifyDataSetChanged();
                         int saved = show == null ? 0 : App.prefs().getPage(show.id, e.key);
-                        int at = exact && page == startPage && e.key.equals(getIntent().getStringExtra("key")) ? page : Math.max(page, saved);
+                        int at = exact && page == startPage && e.key.equals(startKey) ? page : Math.max(page, saved);
                         exact = false;
                         if (at >= got.size()) at = got.size() - 1;
                         if (at < 0) at = 0;
+                        leadUrl = got.get(at);
+                        leadGate = new java.util.concurrent.CountDownLatch(1);
                         if (paged) flip.reset(at);
                         else list.setSelection(at);
                         showBars(false);
@@ -1899,6 +2114,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        Finder.quiet(0);
         main.removeCallbacks(sleepy);
         synchronized (pause) {
             pause.notifyAll();
@@ -1971,26 +2187,36 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
     private View footer() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
         box.setPadding(0, Ui.dp(this, 48), 0, Ui.dp(this, 120));
-        View more = suggestions();
-        if (more != null) {
-            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
-            ml.bottomMargin = Ui.dp(this, 40);
-            box.addView(more, ml);
-        }
+        int side = Ui.dp(this, 16);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(side, 0, side, 0);
         Finder.Entry next = following();
         TextView t = Ui.text(this, 14, 400, Ui.DIM);
-        t.setGravity(Gravity.CENTER);
         t.setText(next == null ? com.mancat.app.L.t("This is the latest chapter for now") : com.mancat.app.L.f("%s finished", entry.label()));
-        box.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         if (next != null) {
             Ui.Button b = new Ui.Button(this, next.label(), R.drawable.ic_book_open, true, false);
             b.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), 0);
             LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 44));
-            bl.topMargin = Ui.dp(this, 16);
-            box.addView(b, bl);
+            bl.setMarginStart(Ui.dp(this, 12));
+            row.addView(b, bl);
             b.setOnClickListener(v -> start(next, 0));
+        }
+        View more = suggestions();
+        if (paged) {
+            if (more != null) box.addView(more, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+            if (more != null) rl.topMargin = Ui.dp(this, 40);
+            box.addView(row, rl);
+            return box;
+        }
+        box.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        if (more != null) {
+            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
+            ml.topMargin = Ui.dp(this, 40);
+            box.addView(more, ml);
         }
         return box;
     }
@@ -2058,14 +2284,18 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         int side = Ui.dp(this, 16);
         int gap = Ui.dp(this, 10);
         int w = (getResources().getDisplayMetrics().widthPixels - side * 2 - gap * 2) / 3;
-        LinearLayout row = null;
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(side, 0, side, 0);
+        scroll.addView(row, new ViewGroup.LayoutParams(-2, -2));
+        col.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
         for (int i = 0; i < list.size(); i++) {
-            if (i % 3 == 0) {
-                row = new LinearLayout(this);
-                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-                rl.setMargins(side, i == 0 ? 0 : Ui.dp(this, 16), side, 0);
-                col.addView(row, rl);
-            }
             Show x = list.get(i);
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
@@ -2081,9 +2311,10 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             tl.topMargin = Ui.dp(this, 7);
             cell.addView(t, tl);
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(w, -2);
-            if (i % 3 != 2) cl.setMarginEnd(gap);
+            if (i < list.size() - 1) cl.setMarginEnd(gap);
             row.addView(cell, cl);
             cell.setOnClickListener(v -> {
+                com.mancat.app.Signals.alike(show != null ? show.id : 0, x.id);
                 SeriesActivity.PREVIEW.put(x.id, x);
                 SeriesActivity.open(this, x.id);
             });
@@ -2091,36 +2322,85 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         return col;
     }
 
+    private volatile java.util.concurrent.CountDownLatch leadGate;
+    private volatile String leadUrl;
+
     private void fetch(PageView v, String url, int index) {
         Finder.Option o = option;
         if (o == null) return;
         MangaSource src = o.engine();
         Map<String, String> headers = src == null ? Collections.emptyMap() : src.imageHeaders(url);
         int attempt = v.nextAttempt();
-        PAGE.execute(() -> {
+        long asked = android.os.SystemClock.uptimeMillis();
+        boolean watch = index < 6 && attempt == 0;
+        boolean light = com.mancat.app.Data.queued();
+        java.util.concurrent.CountDownLatch gate = leadGate;
+        boolean leader = url.equals(leadUrl);
+        Runnable job = () -> {
+            if (gate != null && !leader) try {
+                gate.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
             try {
-                byte[] bytes = bytes(url, headers);
-                measure(url, bytes);
-                Tiles t = Tiles.decode(bytes, width);
-                MEMORY.put(url, t);
-                main.post(() -> {
-                    if (url.equals(v.url())) v.show(t);
-                    if (!isFinishing() && translateOn) enqueueSpots(url, t, url.equals(v.url()));
-                });
+                long run = android.os.SystemClock.uptimeMillis();
+                byte[] bytes;
+                try {
+                    bytes = bytes(url, headers);
+                } finally {
+                    if (leader && gate != null) gate.countDown();
+                }
+                boolean cached = Boolean.TRUE.equals(CACHED.get());
+                Long addr = RESOLVE_MS.get();
+                boolean moved = Boolean.TRUE.equals(SWITCHED.get());
+                long got = android.os.SystemClock.uptimeMillis();
+                if (light) {
+                    DECODE.execute(() -> show(v, url, bytes, watch, index, asked, run, got, cached, addr, attempt, moved));
+                    return;
+                }
+                show(v, url, bytes, watch, index, asked, run, got, cached, addr, attempt, moved);
             } catch (Throwable e) {
-                main.post(() -> {
-                    if (!url.equals(v.url())) return;
-                    if (attempt < 2) main.postDelayed(() -> {
-                        if (url.equals(v.url()) && !v.hasImage()) fetch(v, url, index);
-                    }, 1500L * (attempt + 1));
-                    else {
-                        v.fail();
-                        v.setOnClickListener(x -> {
-                            v.resetAttempts();
-                            v.bind(url, aspect(url));
-                            fetch(v, url, index);
-                        });
-                    }
+                LoadLog.mark("reader: page " + (index + 1) + " try " + (attempt + 1) + " failed: " + e);
+                retry(v, url, index, attempt);
+            }
+        };
+        if (light) ranked().execute(new Ranked(Math.max(0, Math.abs(index - Math.max(0, aheadFrom))), job));
+        else PAGE.execute(job);
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger early = new java.util.concurrent.atomic.AtomicInteger();
+
+    private void show(PageView v, String url, byte[] bytes, boolean watch, int index, long asked, long run, long got, boolean cached, Long addr, int attempt, boolean moved) {
+        try {
+            measure(url, bytes);
+            Tiles t = Tiles.decode(bytes, width);
+            MEMORY.put(url, t);
+            if (index < 3 && early.decrementAndGet() == 0) Finder.quiet(0);
+            long made = android.os.SystemClock.uptimeMillis();
+            if (watch) LoadLog.mark("reader: page " + (index + 1) + " " + (bytes.length / 1024) + " KB, queue " + (run - asked) + " ms, "
+                    + (cached ? "cache " : "net ") + (got - run) + " ms" + (addr != null && addr >= 0 ? " (page address " + addr + " ms)" : "") + (moved ? " (slow server, switched)" : "") + ", decode " + (made - got) + " ms, shown " + (made - chapterAt) + " ms after chapter open");
+            main.post(() -> {
+                if (url.equals(v.url())) v.show(t);
+                if (!isFinishing() && translateOn) enqueueSpots(url, t, url.equals(v.url()));
+            });
+        } catch (Throwable e) {
+            LoadLog.mark("reader: page " + (index + 1) + " could not be opened: " + e);
+            retry(v, url, index, attempt);
+        }
+    }
+
+    private void retry(PageView v, String url, int index, int attempt) {
+        main.post(() -> {
+            if (!url.equals(v.url())) return;
+            if (attempt < 2) main.postDelayed(() -> {
+                if (url.equals(v.url()) && !v.hasImage()) fetch(v, url, index);
+            }, 1500L * (attempt + 1));
+            else {
+                v.fail();
+                v.setOnClickListener(x -> {
+                    v.resetAttempts();
+                    v.bind(url, aspect(url));
+                    fetch(v, url, index);
                 });
             }
         });
@@ -2132,14 +2412,141 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
 
     private static final Http SHARED = new Http();
 
+    private static final ThreadLocal<Boolean> CACHED = new ThreadLocal<>();
+    private static final ThreadLocal<Long> RESOLVE_MS = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> SWITCHED = new ThreadLocal<>();
+    private static final ExecutorService RACE = Executors.newCachedThreadPool(low("page-race"));
+    private static final long SLOW_SERVER_MS = 6000;
+
+    private static byte[] download(String real, Map<String, String> headers) throws Exception {
+        Http.Response r = SHARED.execute(new Http.Request(real).image().headers(headers));
+        if (!r.ok() || r.body == null || r.body.length == 0) throw new java.io.IOException("http " + r.code);
+        return r.body;
+    }
+
+    private static boolean shrinkable(String real) {
+        if (real == null || !com.mancat.app.Region.vpn()) return false;
+        try {
+            String host = new java.net.URL(real).getHost().toLowerCase(java.util.Locale.ROOT);
+            return host.endsWith(".hath.network") || host.endsWith("ehgt.org") || host.contains("hentaifox");
+        } catch (java.net.MalformedURLException e) {
+            return false;
+        }
+    }
+
+    private static final long PROXY_HEDGE_MS = 4000;
+    private static final ExecutorService WARM = Executors.newFixedThreadPool(4, low("page-warm"));
+
+    private static String proxied(String real) throws java.io.UnsupportedEncodingException {
+        return "https://wsrv.nl/?url=" + java.net.URLEncoder.encode(real, "UTF-8") + "&w=720&q=60&output=webp";
+    }
+
+    private void warmProxy(List<String> list, int token) {
+        if (!com.mancat.app.Region.vpn()) return;
+        for (String url : list) {
+            WARM.execute(() -> {
+                if (token != loadToken || isFinishing() || PageCache.get(this, url) != null) return;
+                try {
+                    String real = com.mancat.engine.source.Pages.resolve(url);
+                    if (!shrinkable(real)) return;
+                    SHARED.execute(new Http.Request(proxied(real)).header("Range", "bytes=0-0").maxBytes(1));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
+
+    private static byte[] fetchPage(String real, Map<String, String> headers) throws Exception {
+        if (!shrinkable(real)) return download(real, headers);
+        String small = proxied(real);
+        java.util.concurrent.ExecutorCompletionService<byte[]> cs = new java.util.concurrent.ExecutorCompletionService<>(RACE);
+        java.util.concurrent.Future<byte[]> proxy = cs.submit(() -> download(small, Collections.emptyMap()));
+        java.util.concurrent.Future<byte[]> direct = null;
+        try {
+            java.util.concurrent.Future<byte[]> done = cs.poll(PROXY_HEDGE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (done != null) {
+                try {
+                    return done.get();
+                } catch (java.util.concurrent.ExecutionException proxyFailed) {
+                    return download(real, headers);
+                }
+            }
+            direct = cs.submit(() -> download(real, headers));
+            Exception last = null;
+            for (int i = 0; i < 2; i++) {
+                java.util.concurrent.Future<byte[]> f = cs.take();
+                try {
+                    return f.get();
+                } catch (java.util.concurrent.ExecutionException failed) {
+                    last = failed.getCause() instanceof Exception ? (Exception) failed.getCause() : failed;
+                }
+            }
+            throw last;
+        } finally {
+            proxy.cancel(true);
+            if (direct != null) direct.cancel(true);
+        }
+    }
+
+    private static byte[] race(String url, String real, Map<String, String> headers) throws Exception {
+        java.util.concurrent.ExecutorCompletionService<byte[]> cs = new java.util.concurrent.ExecutorCompletionService<>(RACE);
+        java.util.concurrent.Future<byte[]> first = cs.submit(() -> fetchPage(real, headers));
+        java.util.concurrent.Future<byte[]> done = cs.poll(SLOW_SERVER_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        if (done != null) {
+            try {
+                return done.get();
+            } catch (java.util.concurrent.ExecutionException failed) {
+                String other = com.mancat.engine.source.Pages.alternate(url);
+                if (other == null || other.equals(real)) throw failed.getCause() instanceof Exception ? (Exception) failed.getCause() : failed;
+                SWITCHED.set(true);
+                return fetchPage(other, headers);
+            }
+        }
+        String other = com.mancat.engine.source.Pages.alternate(url);
+        if (other == null || other.equals(real)) {
+            try {
+                return first.get();
+            } catch (java.util.concurrent.ExecutionException failed) {
+                throw failed.getCause() instanceof Exception ? (Exception) failed.getCause() : failed;
+            }
+        }
+        java.util.concurrent.Future<byte[]> second = cs.submit(() -> fetchPage(other, headers));
+        Exception last = null;
+        for (int i = 0; i < 2; i++) {
+            java.util.concurrent.Future<byte[]> f = cs.take();
+            try {
+                byte[] body = f.get();
+                SWITCHED.set(f == second);
+                (f == second ? first : second).cancel(true);
+                return body;
+            } catch (java.util.concurrent.ExecutionException failed) {
+                last = failed.getCause() instanceof Exception ? (Exception) failed.getCause() : failed;
+            }
+        }
+        throw last;
+    }
+    private static volatile long chapterAt;
+
     static byte[] shared(android.content.Context c, String url, Map<String, String> headers) throws Exception {
         byte[] hit = PageCache.get(c, url);
+        CACHED.set(hit != null);
+        RESOLVE_MS.set(-1L);
+        SWITCHED.set(false);
         if (hit != null) return hit;
         java.util.concurrent.FutureTask<byte[]> mine = new java.util.concurrent.FutureTask<>(() -> {
-            Http.Response r = SHARED.execute(new Http.Request(com.mancat.engine.source.Pages.resolve(url)).image().headers(headers));
-            if (!r.ok() || r.body == null || r.body.length == 0) throw new java.io.IOException("http " + r.code);
-            PageCache.put(c, url, r.body);
-            return r.body;
+            long r0 = android.os.SystemClock.uptimeMillis();
+            String real = com.mancat.engine.source.Pages.resolve(url);
+            RESOLVE_MS.set(android.os.SystemClock.uptimeMillis() - r0);
+            SWITCHED.set(false);
+            byte[] body;
+            com.mancat.app.Data.pageStarted();
+            try {
+                body = race(url, real, headers);
+            } finally {
+                com.mancat.app.Data.pageEnded();
+            }
+            PageCache.put(c, url, body);
+            return body;
         });
         java.util.concurrent.FutureTask<byte[]> f = FLIGHT.putIfAbsent(url, mine);
         if (f == null) {
@@ -2164,14 +2571,39 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         MangaSource src = o.engine();
         int token = loadToken;
         int ahead = com.mancat.app.Data.saving() ? 3 : AHEAD_PAGES;
+        for (int i = Math.max(0, from); i < Math.min(pages.size(), from + ahead * 2); i++) {
+            String url = pages.get(i);
+            if (!resolving.add(url)) continue;
+            RESOLVE.execute(() -> {
+                if (token != loadToken || isFinishing()) {
+                    resolving.remove(url);
+                    return;
+                }
+                try {
+                    com.mancat.engine.source.Pages.resolve(url);
+                } catch (Exception e) {
+                    resolving.remove(url);
+                }
+            });
+        }
+        java.util.concurrent.CountDownLatch lead = null;
         for (int i = Math.max(0, from); i < Math.min(pages.size(), from + ahead); i++) {
             String url = pages.get(i);
             if (!queued.add(url)) continue;
             Map<String, String> headers = src == null ? Collections.emptyMap() : src.imageHeaders(url);
-            AHEAD.execute(() -> {
+            int rank = i - Math.max(0, from);
+            if (rank == 0) lead = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch first = lead;
+            Runnable job = () -> {
                 if (token != loadToken || isFinishing()) {
                     queued.remove(url);
+                    if (rank == 0) first.countDown();
                     return;
+                }
+                if (rank > 0 && first != null) try {
+                    first.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                 }
                 try {
                     measure(url, bytes(url, headers));
@@ -2181,8 +2613,12 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                     });
                 } catch (Exception e) {
                     queued.remove(url);
+                } finally {
+                    if (rank == 0) first.countDown();
                 }
-            });
+            };
+            if (com.mancat.app.Data.queued()) ranked().execute(new Ranked(rank, job));
+            else AHEAD.execute(job);
         }
     }
 

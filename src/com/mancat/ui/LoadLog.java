@@ -21,7 +21,7 @@ final class LoadLog {
     }
 
     static synchronized void start(String what) {
-        on = com.mancat.app.App.prefs().dev();
+        on = com.mancat.app.AppLog.on();
         LOG.setLength(0);
         slow = 0;
         slowTotal = 0;

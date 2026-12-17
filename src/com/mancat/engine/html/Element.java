@@ -37,20 +37,6 @@ public class Element extends Node {
         return out;
     }
 
-    public Element child(int index) {
-        List<Element> kids = children();
-        return index < kids.size() ? kids.get(index) : null;
-    }
-
-    public Element firstChild() {
-        return child(0);
-    }
-
-    public Element lastChild() {
-        List<Element> kids = children();
-        return kids.isEmpty() ? null : kids.get(kids.size() - 1);
-    }
-
     public Element nextSibling() {
         if (parent == null) return null;
         List<Element> sibs = parent.children();

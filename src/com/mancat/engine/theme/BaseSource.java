@@ -37,16 +37,6 @@ public abstract class BaseSource implements MangaSource {
     }
 
     @Override
-    public SourceInfo info() {
-        return info;
-    }
-
-    @Override
-    public boolean supportsLatest() {
-        return true;
-    }
-
-    @Override
     public boolean supportsSearch() {
         return true;
     }
@@ -180,12 +170,6 @@ public abstract class BaseSource implements MangaSource {
         if (!r.ok()) {
             throw SourceException.httpStatus(r.code, url);
         }
-    }
-
-    @Override
-    public java.util.List<com.mancat.engine.comments.Comments.Comment> comments(com.mancat.engine.source.Chapter chapter) throws IOException {
-        String url = absolute(chapter.url);
-        return com.mancat.engine.comments.Comments.fetch(url, imageHeaders(url));
     }
 
     public static String imageFrom(Element img) {

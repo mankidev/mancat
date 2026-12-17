@@ -70,11 +70,6 @@ public final class Show {
         }
     }
 
-    public String artHigh() {
-        String a = art();
-        return a != null && a.endsWith(".512.jpg") ? a.substring(0, a.length() - 8) : null;
-    }
-
     public String art() {
         String own = null;
         try {
@@ -181,10 +176,6 @@ public final class Show {
         return raw;
     }
 
-    public boolean brightLeft() {
-        return backdropLeftLuma > 95;
-    }
-
     public String kind() {
         if ("KR".equals(country)) return "Manhwa";
         if ("CN".equals(country) || "TW".equals(country)) return "Manhua";
@@ -226,6 +217,7 @@ public final class Show {
 
         public volatile boolean later;
         public volatile String similarTrace;
+        public volatile boolean sitesLater;
 
         public synchronized void fill(List<Show> near, List<Show> wide) {
             if (!later) return;
@@ -285,6 +277,7 @@ public final class Show {
         public final String character;
         public final String characterImage;
         public final String characterNative;
+        public final List<String> characterAlt = new ArrayList<>();
         public final boolean main;
         public final String actor;
         public final String actorNative;
@@ -294,6 +287,8 @@ public final class Show {
             character = o.getString("character", "");
             characterImage = o.getString("characterImage", null);
             characterNative = o.getString("characterNative", null);
+            JsonArray alt = o.getArray("characterAlt");
+            if (alt != null) for (Object x : alt) if (x instanceof String && !((String) x).trim().isEmpty()) characterAlt.add((String) x);
             main = o.getBoolean("main", false);
             actor = o.getString("actor", null);
             actorNative = o.getString("actorNative", null);

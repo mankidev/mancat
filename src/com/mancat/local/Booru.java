@@ -1,7 +1,6 @@
 package com.mancat.local;
 
 import com.grack.nanojson.JsonArray;
-import com.grack.nanojson.JsonObject;
 import com.grack.nanojson.JsonParser;
 
 import java.io.IOException;
@@ -23,6 +22,10 @@ public final class Booru {
     private static final Map<String, String> FOUND = new ConcurrentHashMap<>();
 
     private Booru() {
+    }
+
+    public static void urgent(boolean on) {
+        Net.urgent(on);
     }
 
     public static final class Pic {
@@ -116,6 +119,20 @@ public final class Booru {
             }
         }
         return false;
+    }
+
+    public static String tag(List<String> names, List<String> titles) throws IOException {
+        List<String> tried = new ArrayList<>();
+        int alts = 0;
+        for (int i = 0; i < names.size(); i++) {
+            String slug = slug(names.get(i));
+            if (slug.isEmpty() || tried.contains(slug)) continue;
+            if (i > 0 && (slug.split("_").length < 2 || alts++ >= 3)) continue;
+            tried.add(slug);
+            String got = tag(names.get(i), titles);
+            if (got != null) return got;
+        }
+        return null;
     }
 
     public static String tag(String name, List<String> titles) throws IOException {

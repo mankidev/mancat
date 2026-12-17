@@ -16,7 +16,7 @@ public final class Words {
             {"c", "ge"}, {"g", "cs"}, {"u", "v"}, {"v", "u"}, {"e", "cfgr"}, {"f", "e"}, {"n", "hr"}, {"h", "n"},
             {"s", "g"}, {"b", "d"}, {"k", "r"}, {"p", "rf"}, {"m", "n"}, {"w", "n"}};
 
-    private static final String[] DIGIT = {"oqd", "ilt", "z", "be", "a", "s", "gb", "t", "bsg", "gq"};
+    private static final String[] DIGIT = {"oqd", "ilt", "z", "be", "a", "s", "gbs", "t", "bsg", "gq"};
 
     private static volatile Map<String, Integer> rank;
     private static boolean failed;
@@ -66,7 +66,7 @@ public final class Words {
         String[] slang = {"mighta", "might have", "woulda", "would have", "coulda", "could have", "shoulda", "should have",
                 "musta", "must have", "wont", "won't", "cant", "can't", "tll", "i'll", "lll", "i'll", "lesh", "let's",
                 "lotta", "lot of", "buncha", "bunch of", "outta", "out of", "kinda", "kind of", "sorta", "sort of",
-                "lemme", "let me", "gimme", "give me", "dunno", "don't know"};
+                "lemme", "let me", "gimme", "give me", "dunno", "don't know", "sec", "second", "secs", "seconds", "jst", "just"};
         for (int i = 0; i < slang.length; i += 2) SLANG.put(slang[i], slang[i + 1]);
     }
 
@@ -94,6 +94,7 @@ public final class Words {
     private static final java.util.Set<String> COUNTED = new java.util.HashSet<>(java.util.Arrays.asList(
             "year", "years", "day", "days", "week", "weeks", "month", "months", "hour", "hours", "minute", "minutes", "second",
             "seconds", "time", "times", "more", "point", "points", "shot", "step", "last", "person", "people", "man", "men", "on"));
+    private static final java.util.regex.Pattern IS_IT = java.util.regex.Pattern.compile("(?:^|(?<=[.!?…] ))(?:15|1S) ?(?=(?:IT|THIS|THAT|THERE|HE|SHE|EVERYTHING|EVERYONE|ANYONE|ANYTHING|SOMETHING|SOMEONE)(?![A-Za-z]))");
     private static final java.util.regex.Pattern NUM_WORD = java.util.regex.Pattern.compile("([0-9]+)([A-Za-z]{2,})");
     private static final java.util.regex.Pattern GONG = java.util.regex.Pattern.compile("(?<![A-Za-z'])(GONG|Gong|gong)(?=\\s+(?:TO|to|To)\\b)");
     private static final java.util.regex.Pattern WORD_NUM = java.util.regex.Pattern.compile("([A-Za-z]{2,}?)([0-9]{2,})");
@@ -309,6 +310,7 @@ public final class Words {
         text = BULLET.matcher(text).replaceFirst("");
         text = misread(r, text);
         text = SLASH_I.matcher(text).replaceAll("$1I");
+        text = IS_IT.matcher(text).replaceAll("IS ");
         String said = spoken(text);
         if (!said.equals(text) && Trace.active()) Trace.log("  speech fix: %s -> %s", text, said);
         text = said;
@@ -327,7 +329,9 @@ public final class Words {
                 if (Character.isDigit(w.charAt(i))) num = true;
                 else if (Character.isLetter(w.charAt(i))) let = true;
             }
-            String f = !let ? null : num ? digits(r, w) : word(r, w);
+            boolean linked = w.length() >= 3 && (m.end() + 1 < text.length() && text.charAt(m.end()) == '-' && Character.isLetter(text.charAt(m.end() + 1))
+                    || m.start() >= 2 && text.charAt(m.start() - 1) == '-' && Character.isLetter(text.charAt(m.start() - 2)));
+            String f = !let || linked && !num ? null : num ? digits(r, w) : word(r, w);
             if (!num && w.length() >= 4 && w.endsWith("I") && w.equals(w.toUpperCase(Locale.ENGLISH)) && !has(r, w.toLowerCase(Locale.ENGLISH)) && has(r, w.substring(0, w.length() - 1).toLowerCase(Locale.ENGLISH))
                     && m.end() + 1 < text.length() && text.charAt(m.end()) == ' ' && Character.isLetter(text.charAt(m.end() + 1)))
                 f = w.substring(0, w.length() - 1) + " I";
@@ -481,6 +485,14 @@ public final class Words {
 
     private static String digits(Map<String, Integer> r, String w) {
         if (UNIT.matcher(w).matches() || numberish(w)) return null;
+        if (w.length() >= 4 && w.replaceAll("[^0-9]", "").length() == 1) {
+            List<Integer> one = new ArrayList<>();
+            String lw = w.toLowerCase(Locale.ENGLISH);
+            for (int i = 0; i < lw.length(); i++) if (Character.isDigit(lw.charAt(i))) one.add(i);
+            List<String> cs = new ArrayList<>();
+            spell(lw.toCharArray(), one, 0, cs);
+            for (String c : cs) if (common(r, c)) return shape(w.replaceAll("[0-9]", "X"), c);
+        }
         java.util.regex.Matcher wn = WORD_NUM.matcher(w);
         if (wn.matches() && has(r, wn.group(1).toLowerCase(Locale.ENGLISH))) return wn.group(1) + " " + wn.group(2);
         java.util.regex.Matcher nw = NUM_WORD.matcher(w);

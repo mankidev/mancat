@@ -56,10 +56,6 @@ public final class Library {
         return prefs.follows();
     }
 
-    public static int progress(int id) {
-        return prefs.progress(id);
-    }
-
     public static void setFollow(int id, boolean on) {
         prefs.setFollow(id, on);
         if (on) prefs.setSecret(id, false);
@@ -109,12 +105,6 @@ public final class Library {
     public static void setSecret(int id, boolean on) {
         prefs.setSecret(id, on);
         if (on) prefs.setFollow(id, false);
-        version++;
-    }
-
-    public static void watched(int id, int episode) {
-        if (episode <= 0) return;
-        if (episode > prefs.progress(id)) prefs.setProgress(id, episode);
         version++;
     }
 
