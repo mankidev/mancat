@@ -113,7 +113,7 @@ public final class Library {
     }
 
     public static boolean read(int id, String key) {
-        return prefs.readKeys(id).contains(key);
+        return prefs.history() && prefs.readKeys(id).contains(key);
     }
 
     public static void markRead(int id, String key, float number) {

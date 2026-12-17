@@ -2115,6 +2115,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         lastSaved = page;
         if (fullMode() && page >= pages.size() - 5) prepareNext();
         Finder.Entry next = result == null ? null : result.after(entry.key);
+        if (!App.prefs().history()) return;
         com.mancat.app.History.record(show, entry.key, entry.label(), page, pages.size(), next == null ? null : next.key, next == null ? null : next.label());
         App.prefs().setPage(show.id, entry.key, page, pages.size());
         if (end) Library.markRead(show.id, entry.key, entry.number);

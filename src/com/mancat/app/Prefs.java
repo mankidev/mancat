@@ -153,12 +153,12 @@ public final class Prefs {
     }
 
     public int page(int show, String key) {
-        if (key == null) return 0;
+        if (key == null || !history()) return 0;
         return pages.getInt(show + ":" + key, 0);
     }
 
     public int getPage(int show, String key) {
-        if (key == null) return 0;
+        if (key == null || !history()) return 0;
         return pages.getInt(show + ":" + key, 0);
     }
 

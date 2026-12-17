@@ -67,6 +67,74 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         load();
+        askUpdate();
+    }
+
+    private void askUpdate() {
+        if (restored) return;
+        IO.execute(() -> {
+            com.mancat.app.Updates.Release r = com.mancat.app.Updates.pending(this);
+            if (r != null) main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) updateDialog(r);
+            });
+        });
+    }
+
+    private void updateDialog(com.mancat.app.Updates.Release r) {
+        android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(this, 0xFF1C1C1C, 14));
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 18), Ui.dp(this, 20), Ui.dp(this, 12));
+        TextView h = Ui.text(this, 18, 700, Ui.WHITE);
+        h.setText(com.mancat.app.L.f("Mancat %s is out", r.version));
+        box.addView(h);
+        if (!r.notes.isEmpty()) {
+            ScrollView sv = new ScrollView(this);
+            TextView body = Ui.text(this, 14, 400, 0xFFD0D0D0);
+            body.setText(r.notes);
+            body.setLineSpacing(Ui.dp(this, 3), 1f);
+            sv.addView(body);
+            LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+            bl.topMargin = Ui.dp(this, 12);
+            box.addView(sv, bl);
+            int max = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
+            sv.post(() -> {
+                if (sv.getHeight() > max) sv.setLayoutParams(new LinearLayout.LayoutParams(-1, max) {{ topMargin = Ui.dp(MainActivity.this, 12); }});
+            });
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView later = Ui.text(this, 15, 600, Ui.DIM);
+        later.setText(com.mancat.app.L.t("Close"));
+        later.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        later.setOnClickListener(v -> d.dismiss());
+        TextView get = Ui.text(this, 15, 700, 0xFF4CC2FF);
+        get.setText(com.mancat.app.L.t("Update"));
+        get.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12));
+        get.setOnClickListener(v -> {
+            d.dismiss();
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(r.url)));
+            } catch (Exception ignored) {
+            }
+        });
+        row.addView(later);
+        row.addView(get);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+        rl.topMargin = Ui.dp(this, 8);
+        box.addView(row, rl);
+        d.setContentView(box);
+        d.setCancelable(false);
+        d.setCanceledOnTouchOutside(false);
+        d.setOnDismissListener(x -> com.mancat.app.Updates.later(this, r));
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.9f), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
     }
 
     @Override

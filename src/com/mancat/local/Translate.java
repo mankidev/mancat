@@ -81,7 +81,7 @@ public final class Translate {
         return google(lines, "en", lang);
     }
 
-    static List<String> google(List<String> lines, String from, String lang) throws IOException {
+    public static List<String> google(List<String> lines, String from, String lang) throws IOException {
         StringBuilder body = new StringBuilder();
         for (String l : lines) body.append(body.length() == 0 ? "" : "&").append("q=").append(URLEncoder.encode(l, "UTF-8"));
         Map<String, String> h = new HashMap<>();

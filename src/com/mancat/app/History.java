@@ -146,7 +146,7 @@ public final class History {
     }
 
     public static synchronized void record(Show show, String key, String label, int page, int pages, String nextKey, String nextLabel) {
-        if (show == null || key == null) return;
+        if (show == null || key == null || !on()) return;
         Item i = null;
         for (int k = 0; k < items.size(); k++) {
             if (items.get(k).show == show.id) {
