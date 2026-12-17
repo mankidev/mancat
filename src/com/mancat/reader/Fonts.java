@@ -29,11 +29,11 @@ public final class Fonts {
         SHA.put("anton", "8c2641eb7a389482bf10ff0247e56431e3abd258ea7f5688b0dc55fcbb5d35b4");
         SHA.put("barlowcondensed-semibold", "7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9");
         SHA.put("bigshoulders-bold", "ff0b323f68e6bc0a79931162368220f2226cc3dadc95e40258b2e47817d9a637");
-        SHA.put("comicneue-tr-bold", "d5d71171a8c0c84d3a305e0294712ffc488d45a29d10304d00d6ef0da6daafa8");
         SHA.put("lettering-tr-italic", "0be337a664e70e5a85da56d8126c4fad7c161461e5c73d2dd9f3ce7eefbd22f1");
         SHA.put("lettering-tr", "75ec7b91b768b85eaf089d32d047b801ca2a06b47606808da5db55409c4448c1");
         SHA.put("notosans", "d6b476d8f48dee7f34da70ed8128b6890cd33c2c63e1dc5ac895e082102031f8");
         SHA.put("oranienbaum", "d0c2527f106ddaf53bebce08e903b585d1fd1d830eddd23ed723c313b4fe2c6c");
+        SHA.put("patrickhand", "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc");
         SHA.put("sriracha", "575017098d0944d24f6e93dadd997f57798fa3ae6805d51abaf37b53edcd8771");
     }
 

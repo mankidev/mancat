@@ -60,7 +60,7 @@ public final class Typesetter {
     private static final String VOWELS = "aeıioöuüâîûAEIİOÖUÜÂÎÛ";
 
     public static final String[] FONTS = {"lettering-tr", "lettering-tr", "lettering-tr-italic", "lettering-tr-italic",
-            "sriracha", "anton", "comicneue-tr-bold", "barlowcondensed-semibold", "oranienbaum", "bigshoulders-bold", "notosans"};
+            "sriracha", "anton", "notosans", "barlowcondensed-semibold", "oranienbaum", "bigshoulders-bold", "notosans", "patrickhand"};
     static float[][] STATS = {
             {1.014f, 0.159f, 0.939f, 0.151f, 0f},
             {1.017f, 0.101f, 0.887f, 0.090f, 0f},
@@ -92,6 +92,7 @@ public final class Typesetter {
     }
     private static final int LOUD = 2;
     private static final int SRIRACHA = 4;
+    private static final int HAND = 11;
     private static final float BIG = 1.5f;
 
     public static volatile Typeface[] faces;
@@ -1600,8 +1601,8 @@ public final class Typesetter {
         if ("comic".equals(cls) && !upper) cls = "rounded";
         String t = source.trim();
         if (t.startsWith("[") && t.endsWith("]")) cls = "condensed";
-        String name = "italic".equals(cls) ? "lettering-tr-italic" : "comic".equals(cls) ? "comicneue-tr-bold"
-                : "condensed".equals(cls) ? "bigshoulders-bold" : "serif".equals(cls) ? "oranienbaum" : null;
+        String name = "italic".equals(cls) ? "lettering-tr-italic"
+                : "condensed".equals(cls) ? "bigshoulders-bold" : "serif".equals(cls) && strip ? "oranienbaum" : null;
         if (name == null) return;
         int f = Arrays.asList(FONTS).indexOf(name);
         if (f < 0 || f >= faceCount()) return;
@@ -1614,7 +1615,7 @@ public final class Typesetter {
 
     private static void face(Paint paint, Typeface[] fs, int f, boolean slant) {
         paint.setTypeface(fs[f]);
-        paint.setTextSkewX(f == SRIRACHA && !slant ? 0.21f : 0f);
+        paint.setTextSkewX(f == SRIRACHA && !slant ? 0.21f : f == HAND && slant ? -0.2f : 0f);
     }
 
     public static volatile boolean strip;
@@ -1625,9 +1626,16 @@ public final class Typesetter {
     }
 
     private static int allowed(int f, boolean slant) {
+        if (f == SRIRACHA && !strip && hand()) return HAND;
         if (f == SRIRACHA) return slant ? WILD_LAST : strip ? 0 : SAFE;
+        if (f == HAND && strip) return 0;
         if (f == 1 || f == LOUD && !slant) return 0;
         return f;
+    }
+
+    private static boolean hand() {
+        Typeface[] fs = faces;
+        return fs != null && HAND < fs.length && fs[HAND] != null;
     }
 
     private static int faceCount() {
@@ -1825,6 +1833,7 @@ public final class Typesetter {
             int f = Arrays.asList(FONTS).indexOf(name);
             if (f < 0 || f >= fs.length || fs[f] == null) continue;
             if (name.equals("notosans") && ft[4] > 0) continue;
+            if (name.equals("oranienbaum") && !strip) continue;
             float[] s;
             try {
                 s = sample(fs[f], source, cap, rows);

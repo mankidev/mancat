@@ -30,7 +30,6 @@ public class TownSource extends BaseSource {
     private static final Pattern IMAGE = Pattern.compile("<img src=\"([^\"]+)\" id=\"image\"");
     private static final Pattern STRIP = Pattern.compile("<img src=\"([^\"]+)\" class=\"image\"");
     private static final Pattern TOTAL = Pattern.compile("var total_pages\\s*=\\s*(\\d+)");
-    private static final Pattern SEQUENCE = Pattern.compile("^(.*/[A-Za-z_]*)(\\d{3})(\\.[A-Za-z]+(?:\\?.*)?)$");
     private static final Pattern MARKUP = Pattern.compile("<[^>]+>");
 
     public TownSource(SourceInfo info) {
@@ -146,17 +145,26 @@ public class TownSource extends BaseSource {
         Matcher t = TOTAL.matcher(html);
         int total = t.find() ? Integer.parseInt(t.group(1)) : 1;
         List<String> out = new ArrayList<String>();
-        Matcher seq = SEQUENCE.matcher(first);
-        if (seq.find() && "001".equals(seq.group(2))) {
-            for (int i = 1; i <= total; i++) out.add(seq.group(1) + String.format(java.util.Locale.ROOT, "%03d", i) + seq.group(3));
-            return out;
-        }
-        out.add(first);
-        for (int i = 2; i <= total; i++) {
-            Matcher m = IMAGE.matcher(fetchString(chapter.url + i + ".html"));
-            if (m.find()) out.add(absolute(m.group(1)));
-        }
+        if (RESOLVED.size() > 2000) RESOLVED.clear();
+        RESOLVED.put(chapter.url + "1.html", first);
+        for (int i = 1; i <= total; i++) out.add(chapter.url + i + ".html");
+        com.mancat.engine.source.Pages.lazy(new java.net.URL(chapter.url).getHost(), this);
         return out;
+    }
+
+    private static final Map<String, String> RESOLVED = new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    @Override
+    public String image(String page) throws IOException {
+        if (page == null || !page.endsWith(".html")) return page;
+        String hit = RESOLVED.get(page);
+        if (hit != null) return hit;
+        Matcher m = IMAGE.matcher(fetchString(page));
+        if (!m.find()) throw new IOException("no page");
+        String img = absolute(m.group(1));
+        if (RESOLVED.size() > 2000) RESOLVED.clear();
+        RESOLVED.put(page, img);
+        return img;
     }
 
     @Override

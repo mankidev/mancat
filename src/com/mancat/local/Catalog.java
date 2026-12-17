@@ -4013,7 +4013,7 @@ public final class Catalog {
     }
 
     private String similarKey(int id) {
-        return (siteOf(id) != null ? "ssim10:" : "sim40:") + Similar.version() + ":" + (com.mancat.app.App.prefs().mature() ? 1 : 0) + ":" + id;
+        return (siteOf(id) != null ? "ssim11:" : "sim41:") + Similar.version() + ":" + (com.mancat.app.App.prefs().mature() ? 1 : 0) + ":" + id;
     }
 
     private JsonObject withSimilar(int id, JsonObject info) {
@@ -4854,12 +4854,20 @@ public final class Catalog {
         for (String x : selfL) if (BL.contains(x) || GL.contains(x)) selfQueer = true;
         if (selfO == null && !selfQueer) selfO = "hetero";
         Set<String> selfBody = bodyKeys(selfL);
+        LocalDate selfStart = selfNow == null ? null : AniList.startDate(selfNow);
+        int selfYear = selfStart == null ? 0 : selfStart.getYear();
         for (int rid : order) {
             JsonObject c = card.get(rid);
             if (c == null) continue;
             JsonObject m = cachedMedia(rid, 0);
             Set<String> cl = labels(m != null ? m : c);
             double shape = 1;
+            int candYear = J.i(c, "year", 0);
+            int older = selfYear > 0 && candYear > 0 ? selfYear - candYear : 0;
+            if (older > 8) {
+                shape *= Math.max(0.3, 1 - 0.05 * (older - 8));
+                because(why, rid, "Mancat|" + older + " years older than this series");
+            }
             String co = orientation(cl);
             if (selfO != null && co != null && !selfO.equals(co)) {
                 shape *= 0.15;
@@ -5182,6 +5190,11 @@ public final class Catalog {
             List<String> ask = Collections.singletonList(b);
             jobs.add(front.submit(Net.carry(() -> MangaUpdates.category(store, ask, new ArrayList<>(), null, page, mature, straight))));
         }
+        int widePage = Math.max(1, page - 1);
+        for (Object[] t : top) {
+            List<String> ask = Collections.singletonList((String) t[0]);
+            jobs.add(front.submit(Net.carry(() -> MangaUpdates.category(store, ask, new ArrayList<>(), null, widePage, mature, straight))));
+        }
         Map<Long, Object[]> hits = new LinkedHashMap<>();
         for (int k = 0; k < jobs.size(); k++) {
             Future<JsonObject> f = jobs.get(k);
@@ -5197,9 +5210,22 @@ public final class Catalog {
             } catch (Exception ignored) {
             }
         }
+        LocalDate selfStart = AniList.startDate(self);
+        int selfYear = selfStart == null ? 0 : selfStart.getYear();
         List<Object[]> order = new ArrayList<>(hits.values());
+        java.util.function.ToIntFunction<Object[]> old = h -> {
+            int y;
+            try {
+                y = Integer.parseInt(J.s(h[0], "year", "").trim());
+            } catch (NumberFormatException e) {
+                y = 0;
+            }
+            return selfYear > 0 && y > 0 && selfYear - y > 8 ? 1 : 0;
+        };
         order.sort((x, y) -> {
             int c = ((int[]) y[1])[1] - ((int[]) x[1])[1];
+            if (c != 0) return c;
+            c = old.applyAsInt(x) - old.applyAsInt(y);
             return c != 0 ? c : ((int[]) y[1])[0] - ((int[]) x[1])[0];
         });
         Set<Object> selfG = new HashSet<>(J.a(self, "genres"));

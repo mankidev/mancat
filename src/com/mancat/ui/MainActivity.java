@@ -1027,14 +1027,22 @@ public final class MainActivity extends Activity {
             LinearLayout col = (LinearLayout) ((ScrollView) g).getChildAt(0);
             View people = userRow(true);
             if (people != null) col.addView(people, 1);
-            if (hiddenAlike != null && !hiddenAlike.isEmpty()) {
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (Show s : sec) if (s.title != null) names.add(s.title.trim().toLowerCase(java.util.Locale.ROOT));
+            List<Show> alike = new ArrayList<>();
+            if (hiddenAlike != null) for (Show s : hiddenAlike) {
+                if (Library.secret(s.id) || Library.follows(s.id)) continue;
+                if (s.title != null && names.contains(s.title.trim().toLowerCase(java.util.Locale.ROOT))) continue;
+                alike.add(s);
+            }
+            if (!alike.isEmpty()) {
                 TextView more = Ui.text(this, 20, 700, Ui.WHITE);
                 more.setText(com.mancat.app.L.t("Similar"));
                 LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
                 ml.topMargin = Ui.dp(this, 14);
                 ml.bottomMargin = Ui.dp(this, 16);
                 col.addView(more, ml);
-                addGrid(col, hiddenAlike);
+                addGrid(col, alike);
             }
             return g;
         }

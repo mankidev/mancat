@@ -59,6 +59,7 @@ public final class Gemini {
         final Set<String> failed = new HashSet<>();
         int batches;
         int retries;
+        int limit = Integer.MAX_VALUE;
         ScheduledFuture<?> timer;
 
         Book(String id, List<String> urls, int start, String lang, String from, List<String> names) {
@@ -266,7 +267,7 @@ public final class Gemini {
         int lines = 0;
         for (String u : pending(b)) {
             int n = b.src.get(u).size();
-            if (!send.isEmpty() && lines + n > MAX_LINES) break;
+            if (!send.isEmpty() && (lines + n > MAX_LINES || send.size() >= b.limit)) break;
             send.add(u);
             lines += n;
         }
@@ -284,9 +285,17 @@ public final class Gemini {
         long t0 = System.currentTimeMillis();
         Map<String, List<String>> got = new HashMap<>();
         boolean retry = false;
+        int split = 0;
         String why = null;
         try {
             got = request(b, send, texts);
+        } catch (Blocked x) {
+            why = x.getMessage();
+            if (send.size() > 1) {
+                split = Math.max(1, send.size() / 2);
+                retry = true;
+                why += ", splitting into batches of " + split + " pages";
+            }
         } catch (Quota q) {
             coolUntil = System.currentTimeMillis() + q.wait;
             retry = q.retry && (q.getMessage().startsWith("429") || b.retries++ < 3);
@@ -306,7 +315,11 @@ public final class Gemini {
                     ok.add(u);
                 } else if (!retry) b.failed.add(u);
             }
-            if (book == b) schedule(b);
+            if (split > 0) b.limit = Math.min(b.limit, split);
+            if (book == b) {
+                if (split > 0) flush(b);
+                else schedule(b);
+            }
             Gemini.class.notifyAll();
         }
         if (why != null) Trace.at(first, "Gemini: request failed (" + ms + " ms, " + send.size() + " pages, " + lines + " lines): " + why + (retry ? ", will retry" : ", keeping Google"));
@@ -325,6 +338,15 @@ public final class Gemini {
             this.retry = retry;
         }
     }
+
+    private static final class Blocked extends IOException {
+        Blocked(String m) {
+            super(m);
+        }
+    }
+
+    private static final Set<String> BLOCK_FINISH = new HashSet<>(java.util.Arrays.asList("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY"));
+    private static final String[] HARM = {"HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"};
 
     private static String language(String code) {
         if (code == null || code.isEmpty()) return "the source language";
@@ -364,20 +386,7 @@ public final class Gemini {
         return a;
     }
 
-    private static Map<String, List<String>> request(Book b, List<String> send, Map<String, List<String>> texts) throws IOException {
-        JsonArray lines = new JsonArray();
-        for (int i = 0; i < send.size(); i++) {
-            List<String> l = texts.get(send.get(i));
-            for (int k = 0; k < l.size(); k++) {
-                JsonObject o = new JsonObject();
-                o.put("id", (i + 1) + "." + (k + 1));
-                o.put("text", l.get(k));
-                lines.add(o);
-            }
-        }
-        JsonObject input = new JsonObject();
-        input.put("lines", lines);
-
+    private static Map<String, String> ask(Book b, String text) throws IOException {
         JsonObject itemProps = new JsonObject();
         itemProps.put("id", type("STRING"));
         itemProps.put("t", type("STRING"));
@@ -405,7 +414,7 @@ public final class Gemini {
         sys.put("parts", sysParts);
 
         JsonObject userPart = new JsonObject();
-        userPart.put("text", JsonWriter.string(input));
+        userPart.put("text", text);
         JsonArray userParts = new JsonArray();
         userParts.add(userPart);
         JsonObject user = new JsonObject();
@@ -414,10 +423,19 @@ public final class Gemini {
         JsonArray contents = new JsonArray();
         contents.add(user);
 
+        JsonArray safety = new JsonArray();
+        for (String h : HARM) {
+            JsonObject s = new JsonObject();
+            s.put("category", h);
+            s.put("threshold", "BLOCK_NONE");
+            safety.add(s);
+        }
+
         JsonObject body = new JsonObject();
         body.put("systemInstruction", sys);
         body.put("contents", contents);
         body.put("generationConfig", gen);
+        body.put("safetySettings", safety);
 
         String reply = post(JsonWriter.string(body));
         JsonObject o;
@@ -426,19 +444,26 @@ public final class Gemini {
         } catch (Exception e) {
             throw new IOException("bad reply");
         }
+        JsonObject feedback = o.getObject("promptFeedback");
+        String blocked = feedback == null ? null : feedback.getString("blockReason", null);
         JsonArray cands = o.getArray("candidates");
         JsonObject c = cands == null || cands.isEmpty() ? null : cands.getObject(0);
+        String finish = c == null ? null : c.getString("finishReason", null);
         JsonObject content = c == null ? null : c.getObject("content");
         JsonArray parts = content == null ? null : content.getArray("parts");
-        StringBuilder text = new StringBuilder();
+        StringBuilder out = new StringBuilder();
         if (parts != null) for (int i = 0; i < parts.size(); i++) {
             JsonObject p = parts.getObject(i);
-            if (p != null && !p.getBoolean("thought", false)) text.append(p.getString("text", ""));
+            if (p != null && !p.getBoolean("thought", false)) out.append(p.getString("text", ""));
         }
-        if (text.length() == 0) throw new IOException("empty reply" + (c == null ? "" : " (" + c.getString("finishReason", "?") + ")"));
+        if (out.length() == 0) {
+            if (blocked != null) throw new Blocked("blocked by Gemini (" + blocked + ")");
+            if (finish != null && BLOCK_FINISH.contains(finish)) throw new Blocked("blocked by Gemini (" + finish + ")");
+            throw new IOException("empty reply" + (c == null ? "" : " (" + (finish == null ? "?" : finish) + ")"));
+        }
         JsonArray outLines;
         try {
-            outLines = JsonParser.object().from(text.toString()).getArray("lines");
+            outLines = JsonParser.object().from(out.toString()).getArray("lines");
         } catch (Exception e) {
             throw new IOException("reply is not JSON");
         }
@@ -450,6 +475,56 @@ public final class Gemini {
             String t = l.getString("t", "").trim();
             if (!id.isEmpty() && !t.isEmpty() && !byId.containsKey(id)) byId.put(id, t);
         }
+        return byId;
+    }
+
+    private static String problem(Book b, String src, String t) {
+        boolean tr = b.lang.startsWith("tr");
+        boolean cjkTarget = b.lang.startsWith("ja") || b.lang.startsWith("zh") || b.lang.startsWith("ko");
+        if (!cjkTarget && CJK.matcher(t).find()) return "has CJK letters";
+        if (alien(src, t)) return "has letters from another alphabet";
+        if (tr && (DIALECT.matcher(t).find() || TITLE_TAIL.matcher(t).find() || SPOKEN.matcher(t).find())) return "has a non-standard Turkish word";
+        if (tr && addedHonorific(src, t)) return "added an honorific";
+        if (tr && hesitates(src, t)) return "added a hesitation word";
+        if (tr && AND_START.matcher(src).find() && !src.trim().endsWith("?") && YA_START.matcher(t).find()) return "turned AND into YA";
+        if (tr && misspelled(src, t)) return "has a misspelled Turkish word";
+        String left = tr && (b.from.isEmpty() || b.from.startsWith("en")) ? leftover(src, t) : null;
+        if (left != null) return "left the English word " + Trace.q(left);
+        if (untouched(src, t)) return "came back untranslated";
+        if (clipped(src, t)) return "looks cut at the start";
+        return null;
+    }
+
+    private static final java.util.regex.Pattern EN_WORD = java.util.regex.Pattern.compile("(?<!\\p{L})[A-Za-z]{4,}(?!\\p{L})");
+    private static final Set<String> SHARED = new HashSet<>(java.util.Arrays.asList("film", "plan", "robot", "radar", "pizza", "golf", "video", "alarm", "panel", "normal", "final", "global", "metal", "model", "ideal", "internet", "sofa", "tank", "drama", "opera", "total"));
+
+    static String leftover(String src, String t) {
+        Set<String> lower = new HashSet<>();
+        java.util.regex.Matcher m = EN_WORD.matcher(src);
+        while (m.find()) if (m.group().equals(m.group().toLowerCase(Locale.ROOT))) lower.add(m.group());
+        if (lower.isEmpty()) return null;
+        java.util.regex.Matcher n = EN_WORD.matcher(t);
+        while (n.find()) {
+            String w = n.group();
+            if (w.equals(w.toLowerCase(Locale.ROOT)) && lower.contains(w) && !SHARED.contains(w)) return w;
+        }
+        return null;
+    }
+
+    private static Map<String, List<String>> request(Book b, List<String> send, Map<String, List<String>> texts) throws IOException {
+        JsonArray lines = new JsonArray();
+        for (int i = 0; i < send.size(); i++) {
+            List<String> l = texts.get(send.get(i));
+            for (int k = 0; k < l.size(); k++) {
+                JsonObject o = new JsonObject();
+                o.put("id", (i + 1) + "." + (k + 1));
+                o.put("text", l.get(k));
+                lines.add(o);
+            }
+        }
+        JsonObject input = new JsonObject();
+        input.put("lines", lines);
+        Map<String, String> byId = ask(b, JsonWriter.string(input));
         if (b.lang.startsWith("tr")) {
             int letters = 0;
             boolean marked = false;
@@ -460,47 +535,28 @@ public final class Gemini {
             }
             if (letters >= 80 && !marked) throw new Quota("reply has no Turkish letters", 2000L, true);
         }
-        boolean cjkTarget = b.lang.startsWith("ja") || b.lang.startsWith("zh") || b.lang.startsWith("ko");
         Map<String, List<String>> got = new HashMap<>();
         for (int i = 0; i < send.size(); i++) {
             String u = send.get(i);
             List<String> want = texts.get(u);
-            List<String> v = new ArrayList<>();
-            int ok = 0;
             int absent = 0;
             for (int k = 0; k < want.size(); k++) if (!byId.containsKey((i + 1) + "." + (k + 1))) absent++;
             if (absent > 0) {
                 Trace.at(u, "Gemini: " + absent + "/" + want.size() + " lines skipped, order may be shifted, page stays on Google");
                 continue;
             }
+            List<String> v = new ArrayList<>();
+            int ok = 0;
             for (int k = 0; k < want.size(); k++) {
                 String t = byId.get((i + 1) + "." + (k + 1));
-                if (t != null && !cjkTarget && CJK.matcher(t).find()) t = null;
-                if (t != null && alien(want.get(k), t)) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " has letters from another alphabet, using Google: " + Trace.q(t));
+                String p = problem(b, want.get(k), t);
+                if (p != null) {
+                    Trace.at(u, "Gemini: line " + (k + 1) + " " + p + ", using Google: " + Trace.q(t));
                     t = null;
+                } else {
+                    t = dots(want.get(k), t);
+                    ok++;
                 }
-                if (t != null && b.lang.startsWith("tr") && (DIALECT.matcher(t).find() || TITLE_TAIL.matcher(t).find() || SPOKEN.matcher(t).find() || addedHonorific(want.get(k), t) || hesitates(want.get(k), t))) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " has a non-standard Turkish word, using Google: " + Trace.q(t));
-                    t = null;
-                }
-                if (t != null && b.lang.startsWith("tr") && AND_START.matcher(want.get(k)).find() && !want.get(k).trim().endsWith("?") && YA_START.matcher(t).find()) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " turned AND into YA, using Google: " + Trace.q(t));
-                    t = null;
-                }
-                if (t != null && b.lang.startsWith("tr") && misspelled(want.get(k), t)) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " has a misspelled Turkish word, using Google: " + Trace.q(t));
-                    t = null;
-                }
-                if (t != null && untouched(want.get(k), t)) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " came back untranslated, using Google: " + Trace.q(t));
-                    t = null;
-                }
-                if (t != null && clipped(want.get(k), t)) {
-                    Trace.at(u, "Gemini: line " + (k + 1) + " looks cut at the start, using Google: " + Trace.q(t));
-                    t = null;
-                }
-                if (t != null) ok++;
                 v.add(t);
             }
             if (ok == 0 && !want.isEmpty()) {
@@ -521,8 +577,10 @@ public final class Gemini {
     private static final java.util.regex.Pattern SEY_START = java.util.regex.Pattern.compile("(?iu)^[^\\p{L}]*ş(?:-ş)?ey(?!\\p{L})");
     private static final java.util.regex.Pattern HESITATION = java.util.regex.Pattern.compile("(?i)^[^A-Za-z]*(?:u+h*|u+m+|e+r+|e+h*|w+e+l+|h+m+|a+h+)(?![A-Za-z])");
 
+    private static final java.util.regex.Pattern EARLY_HESITATION = java.util.regex.Pattern.compile("(?i)^[^A-Za-z]*(?:[A-Za-z']+[^A-Za-z]+){1,2}(?:u+h+|u+m+|e+r+m+|h+m+)(?![A-Za-z])");
+
     static boolean hesitates(String src, String t) {
-        return SEY_START.matcher(t).find() && !HESITATION.matcher(src).find() && !src.trim().matches("(?is)^[^A-Za-z]*(?:[a-z]+-)?(?:thing|stuff|so)\\b.*");
+        return SEY_START.matcher(t).find() && !HESITATION.matcher(src).find() && !EARLY_HESITATION.matcher(src).find() && !src.trim().matches("(?is)^[^A-Za-z]*(?:[a-z]+-)?(?:thing|stuff|so)\\b.*");
     }
 
     static boolean addedHonorific(String src, String t) {
@@ -551,7 +609,18 @@ public final class Gemini {
         return false;
     }
 
+    private static final java.util.regex.Pattern LEAD_DOTS = java.util.regex.Pattern.compile("^\\s*(\\.{2,}|…)");
+    private static final java.util.regex.Pattern TAIL_DOTS = java.util.regex.Pattern.compile("(\\.{2,}|…)\\s*$");
+    private static final java.util.regex.Pattern END_DOTS = java.util.regex.Pattern.compile("(\\.{2,}|…)[^\\p{L}\\p{N}]*$");
+
+    static String dots(String src, String t) {
+        if (LEAD_DOTS.matcher(src).find() && !LEAD_DOTS.matcher(t).find()) t = "..." + t;
+        if (TAIL_DOTS.matcher(src).find() && !END_DOTS.matcher(t).find()) t = t.replaceAll("[.,;:]?\\s*$", "") + "...";
+        return t;
+    }
+
     static boolean clipped(String src, String t) {
+        if (LEAD_DOTS.matcher(src).find()) return false;
         int a = first(src);
         int b = first(t);
         return a >= 0 && b >= 0 && Character.isUpperCase(a) && Character.isLowerCase(b);

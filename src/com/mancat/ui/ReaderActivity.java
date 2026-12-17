@@ -1348,7 +1348,11 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         }
 
         int count() {
-            return pages.isEmpty() ? 0 : pages.size() + 1;
+            return pages.isEmpty() ? 0 : pages.size() + (following() == null ? 1 : 0);
+        }
+
+        boolean onward() {
+            return !pages.isEmpty() && index == pages.size() - 1 && following() != null;
         }
 
         void reset(int i) {
@@ -1446,7 +1450,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                     if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(e.getY() - downY)) dragging = true;
                     if (dragging) {
                         closeTranslation();
-                        boolean blocked = dx < 0 ? index >= count() - 1 : index <= 0;
+                        boolean blocked = dx < 0 ? index >= count() - 1 && !onward() : index <= 0;
                         offset = blocked ? dx * 0.25f : dx;
                         place();
                     }
@@ -1481,7 +1485,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                     dragging = false;
                     int w = getWidth();
                     int dir = 0;
-                    if ((offset < -w * 0.18f || vx < -fling) && index < count() - 1) dir = 1;
+                    if ((offset < -w * 0.18f || vx < -fling) && (index < count() - 1 || onward())) dir = 1;
                     else if ((offset > w * 0.18f || vx > fling) && index > 0) dir = -1;
                     settle(dir);
                     return true;
@@ -1513,7 +1517,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
         }
 
         void go(int dir) {
-            if (dir > 0 && index >= count() - 1 || dir < 0 && index <= 0) return;
+            if (dir > 0 && index >= count() - 1 && !onward() || dir < 0 && index <= 0) return;
             closeTranslation();
             if (barsShown) showBars(false);
             settle(dir);
@@ -1540,6 +1544,11 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
                 @Override
                 public void onAnimationEnd(android.animation.Animator a) {
                     if (cancelled || dir == 0) return;
+                    if (dir > 0 && onward()) {
+                        Finder.Entry next = following();
+                        post(() -> start(next, 0));
+                        return;
+                    }
                     shift(dir);
                 }
             });
@@ -2204,7 +2213,7 @@ public final class ReaderActivity extends Activity implements Finder.Listener {
             row.addView(b, bl);
             b.setOnClickListener(v -> start(next, 0));
         }
-        View more = suggestions();
+        View more = paged ? null : suggestions();
         if (paged) {
             if (more != null) box.addView(more, new LinearLayout.LayoutParams(-1, -2));
             LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
