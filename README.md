@@ -15,7 +15,9 @@ Manga, manhwa and manhua reader for Android.
 
 ## Download
 
-Get the APK from [Releases](https://github.com/mankidev/mancat/releases/latest).
+Get the APK from [Releases](https://github.com/mankidev/mancat/releases/latest), or add it to [Obtainium](https://github.com/ImranR98/Obtainium) to get updates when a new version is out.
+
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/mankidev/mancat)
 
 ## Features
 
